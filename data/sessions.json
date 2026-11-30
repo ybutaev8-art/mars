@@ -2,12 +2,12 @@
   "sessions": {
     "1966874161": {
       "user_id": "1966874161",
-      "chat_id": -1004409414211,
+      "chat_id": -1004405333505,
       "first_name": "Quvonchbek",
       "username": "Quvonchbek_admin",
-      "created_at": 1795770398.9013555,
-      "last_activity": 1795772071.552179,
-      "state": "AWAITING_INN_HISTORY",
+      "created_at": 1796011996.8231006,
+      "last_activity": 1796011996.8231006,
+      "state": "START",
       "inn": null,
       "org_name": null,
       "oylik_qarz": null,
@@ -17,34 +17,15 @@
       "last_intent": null,
       "last_topic": null,
       "unclear_count": 0,
-      "last_photo_file_id": "AgACAgIAAxkBAAILXGsJRu_zRiulyH5fjYtCaHXU4y06AAJHKWsbNaBQSBE1kT9hr5LRAQADAgADeQADPQQ",
-      "last_photo_caption": "",
-      "last_msg_id": 2921,
+      "last_photo_file_id": null,
+      "last_photo_caption": null,
+      "last_msg_id": null,
       "ikpu_video_sent": false,
       "ikpu_error_active": false,
-      "offline_limit_error_active": true,
+      "offline_limit_error_active": false,
       "pending_receipt": null,
       "history_shown": false,
-      "dialog_history": [
-        {
-          "role": "user",
-          "text": "36888 xatolik chiqyapti",
-          "intent": null,
-          "timestamp": 1795770398.933533
-        },
-        {
-          "role": "user",
-          "text": "36888 xatolik chiqyapti",
-          "intent": null,
-          "timestamp": 1795770466.9985795
-        },
-        {
-          "role": "user",
-          "text": "time past dib ashebka chiqarabdida aparatimiz",
-          "intent": null,
-          "timestamp": 1795772071.568169
-        }
-      ]
+      "dialog_history": []
     }
   },
   "chat_info": {}
