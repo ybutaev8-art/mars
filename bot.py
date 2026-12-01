@@ -63,6 +63,7 @@ sys.stderr = LoggerWriter(sys.stderr, log_fp)
 
 import time
 import json
+import threading
 import urllib.request
 import urllib.parse
 import re
@@ -107,6 +108,11 @@ class TelegramBot:
         self.token = token
         self.api_url = f"https://api.telegram.org/bot{self.token}"
         self.offset = 0
+        self._tl = threading.local()
+
+    def set_active_session(self, session):
+        """Joriy oqim uchun faol mijoz sessiyasini bog'lash (bot javoblarini suhbat tarixiga yozish uchun)"""
+        self._tl.session = session
 
     def api_request(self, method, data=None):
         """Telegram Bot API so'rov yuborish"""
@@ -152,6 +158,14 @@ class TelegramBot:
             if not res.get("ok") and parse_mode:
                 payload.pop("parse_mode", None)
                 res = self.api_request("sendMessage", payload)
+        if res.get("ok") and text:
+            sess = getattr(self._tl, "session", None)
+            if sess and str(chat_id) in [str(getattr(sess, "chat_id", "")), str(getattr(sess, "user_id", ""))]:
+                hist = getattr(sess, "dialog_history", None) or []
+                snippet = str(text)[:300]
+                if not hist or not (hist[-1].get("role") == "bot" and hist[-1].get("text") == snippet):
+                    sess.add_dialog_message("bot", text)
+                    session_mgr.save_sessions()
         return res
 
     def edit_message_text(self, chat_id, message_id, text, parse_mode="Markdown", reply_markup=None):
@@ -442,6 +456,35 @@ class MarsBotEngine:
     def __init__(self):
         self.bot = TelegramBot()
         self.executor = ThreadPoolExecutor(max_workers=8)
+        self._menu_cleared_chats = set()
+        self._last_menu_guard_ts = 0
+
+    def ensure_clean_menu_button(self, chat_id=None, force_commands=False):
+        """Telegram 'Открыть' (web_app) tugmasi chiqib qolmasligi uchun menyuni qat'iy 'commands' holatida saqlaydi"""
+        try:
+            if force_commands:
+                self.bot.api_request("setMyCommands", {
+                    "commands": [{"command": "salombot", "description": "Suhbatni yangitdan boshlash"}]
+                })
+                self.bot.api_request("setChatMenuButton", {"menu_button": {"type": "commands"}})
+                for uid in list(getattr(session_mgr, "sessions", {}).keys()):
+                    uid_str = str(uid)
+                    if uid_str.isdigit() and int(uid_str) > 0 and int(uid_str) not in self._menu_cleared_chats:
+                        res = self.bot.api_request("setChatMenuButton", {
+                            "chat_id": int(uid_str),
+                            "menu_button": {"type": "commands"}
+                        })
+                        if res.get("ok"):
+                            self._menu_cleared_chats.add(int(uid_str))
+            if chat_id is not None and int(chat_id) > 0 and int(chat_id) not in self._menu_cleared_chats:
+                res = self.bot.api_request("setChatMenuButton", {
+                    "chat_id": int(chat_id),
+                    "menu_button": {"type": "commands"}
+                })
+                if res.get("ok"):
+                    self._menu_cleared_chats.add(int(chat_id))
+        except Exception as e_menu:
+            print(f"[MENU_GUARD] Xatolik: {e_menu}")
 
     def normalize_text(self, text):
         """Matnni tahlil qilish uchun qulay holatga keltiradi (xatoliklar, shevalar va imlo xatolarni to'g'irlaydi)"""
@@ -657,6 +700,14 @@ class MarsBotEngine:
         """Mijoz bilan bo'lgan barcha suhbat, xotira, INN, FM, tashkilot nomi va tiketlarni butunlay unutish va yangi mijozdek qabul qilish"""
         session_mgr.reset_session(user_id, chat_id=chat_id)
         ticket_service.close_ticket(user_id, chat_id=chat_id)
+        # Yangi toza sessiyani faollashtiramiz va uni yangi mijoz sifatida belgilaymiz (boshqa odamlarning INN ma'lumotlarini olmasligi uchun)
+        clean_session = session_mgr.get_session(user_id, chat_id=chat_id, first_name=first_name)
+        clean_session.is_reset_fresh = True
+        clean_session.inn = None
+        clean_session.org_name = None
+        clean_session.fm_number = None
+        clean_session.state = "START"
+        clean_session.dialog_history = []
         session_mgr.save_sessions()
 
         resp = (
@@ -672,48 +723,65 @@ class MarsBotEngine:
             f"• Mas'ul texnik xodim (admin) bilan bog'lanish\n\n"
             f"Savolingiz yoki murojaatingizni yozib qoldirishingiz mumkin!"
         )
-        self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+        self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
 
     def is_waiting_promise(self, norm_text, text="", session=None):
-        """Mijoz kutib turishni yoki so'ralgan ma'lumotni hozir yuborishini (hozir tashlayman, kutib turing, bir minut va h.k.) bildirishi"""
+        """Mijoz kutib turishni yoki so'ralgan ma'lumotni hozir yuborishini (hoz tashlayman, hozir tashlab yuboraman, kutib turing, 1 minut, topvolay va h.k.) bildirishi"""
         raw = f"{text or ''} {norm_text or ''}".strip().lower()
         if not raw:
             return False
 
+        if re.search(r"\b(pul\s*tashladim|100\s*ming|440\s*ming|to'?lov\s*qildim|to'?ladim)\b", raw):
+            return False
+
         waiting_exact = [
-            "hozir", "xozir", "hozircha", "xozircha",
+            "hozir", "xozir", "hoz", "hozr", "xoz", "hozircha", "xozircha",
             "hozir tashlayman", "xozir tashlayman", "hozir tashiman", "xozir tashiman",
+            "hoz tashlayman", "hoz tashiman", "hoz tashayman", "hoz tashvoraman",
+            "hozir tashlab yuboraman", "hoz tashlab yuboraman", "hozir tashab yuboraman",
             "hozir tashayman", "xozir tashayman", "hozir tashay", "xozir tashay",
-            "hozir yuboraman", "xozir yuboraman", "hozir yuboray", "xozir yuboray",
+            "hozir yuboraman", "xozir yuboraman", "hozir yuboray", "xozir yuboray", "hoz yuboraman",
             "hozir beraman", "xozir beraman", "hozir tashvoraman", "xozir tashvoraman",
-            "hozir jo'nataman", "hozir jonataman", "hozir junataman",
-            "kutib turing", "kutib turila", "kutib turinglar", "kuting", "kutinglar",
-            "bir minut", "bir daqiqa", "bir pas", "bir sekund", "1 minut", "1 daqiqa",
+            "hozir jo'nataman", "hozir jonataman", "hozir junataman", "hoz jo'nataman",
+            "kutib turing", "kutib turila", "kutib turinglar", "kutib tur", "kuting", "kutinglar",
+            "bir minut", "bir daqiqa", "bir pas", "bir sekund", "1 minut", "1 daqiqa", "1 min", "1 sekund", "2 minut", "3 minut", "5 minut",
             "pas turing", "sal turing", "sal kutib turing", "pas kutib turing",
             "hozir topay", "xozir topay", "hozir qarayman", "xozir qarayman", "qaraychi",
             "hozir qidirayapman", "qidirayapman", "tayyorlayapman", "hozir topib beraman",
             "topib beraman", "qarab ko'ray", "qarab koray", "qidirib ko'ray", "ko'raychi", "kuraychi",
-            "hozir olaman", "hozir yozaman", "hozir olib beraman"
+            "hozir olaman", "hozir yozaman", "hozir olib beraman",
+            "hozir rasmga olaman", "hozir rasmga olib tashlayman", "hozir chekini topay"
         ]
         if norm_text in waiting_exact or raw in waiting_exact:
             return True
 
-        waiting_pattern = r"\b(hozir|xozir)(?:\s+\w+){0,4}\s+(?:tashla\w*|tashi\w*|yubor\w*|ber\w*|jo'?nat\w*|jonat\w*|junat\w*|tashvor\w*|top\w*|qidir\w*|qara\w*|k(?:o'?|u)r\w*|yoz\w*|ol\w*)\b"
-        if re.search(waiting_pattern, raw):
-            # Agar pul yoki aniq summa to'lov qilinganligi aytilmagan bo'lsa
-            if not re.search(r"\b(pul|100\s*ming|440\s*ming|to'?lov\s*qildim|to'?ladim)\b", raw):
-                return True
-
-        if re.search(r"\b(kutib\s*tur\w*|kuting\w*|bir\s*(?:minut|daqiqa|pas|sekund)|sal\s*tur\w*|pas\s*tur\w*|qarab\s*k(?:o'?|u)r\w*|qidirib\s*k(?:o'?|u)r\w*|topib\s*ber\w*|k(?:o'?|u)raychi)\b", raw):
+        # Regex orqali keng qamrovli tekshiruv (sheva va imlo xatolar uchun):
+        if (
+            re.search(r"\b(?:hozir|xozir|hoz|hozr|xoz)\b.*?\b(?:tashla\w*|tashi\w*|yubor\w*|ber\w*|tashay\w*|jo'?nat\w*|jonat\w*|junat\w*|tashvor\w*|top\w*|qidir\w*|qara\w*|k(?:o'?|u)r\w*|yoz\w*|ol\w*|opchiq\w*|ober\w*|ayt\w*|rasm\w*|chek\w*|tushir\w*)\b", raw)
+            or re.search(r"\b(?:tashla\w*|tashi\w*|yubor\w*|ber\w*|jo'?nat\w*|jonat\w*)\s*(?:yubor\w*|qo'?y\w*|ber\w*)\b", raw)
+            or re.search(r"\b(?:kutib\s*tur\w*|kuting\w*|kutb\s*tur\w*|(?:1|2|3|5|bir|ikki|uch|besh)\s*(?:daqiqa|minut|min|pas|sekund)|sal\s*tur\w*|pas\s*tur\w*|hozir\s*top\w*|topvol\w*|hozircha|xozircha|tayyorlayapman|tayyorlab\s*ol\w*)\b", raw)
+            or re.search(r"\b(?:topvol\w*|topay|topib\s*ol\w*|qidir\w*|qarab\s*ol\w*|chekdan\s*qara\w*|chekni\s*top\w*)\b", raw)
+            or re.search(r"^(?:(?:1|2|3|5|bir|ikki)\s*(?:daqiqa|minut|min|sekund)|hozir|hoz|kutib\s*tur\w*|sal\s*tur\w*)$", raw)
+        ):
             return True
 
         # Agar sessiya kutish holatida bo'lsa va mijoz qisqa tasdiqlash bildirsa:
         current_state = getattr(session, "state", "NORMAL") if session else "NORMAL"
         if current_state in ["AWAITING_INN", "AWAITING_FM", "AWAITING_ERROR_PHOTO", "AWAITING_RECEIPT", "AWAITING_RECEIPT_INN"]:
-            if norm_text in ["xop", "xo'p", "hop", "mayli", "yaxshi", "boldi", "bo'ldi", "ok", "hop hozir", "xop hozir", "hop buladi", "xop bo'ladi", "tushundim", "hop tushundim", "xop tushundim"]:
+            if norm_text in ["xop", "xo'p", "hop", "mayli", "yaxshi", "boldi", "bo'ldi", "ok", "hop hozir", "xop hozir", "hop buladi", "xop bo'ladi", "tushundim", "hop tushundim", "xop tushundim", "hop tashlayman", "xop tashlayman"]:
                 return True
 
         return False
+
+    def is_domain_relevant(self, text: str, norm_text: str = "") -> bool:
+        """Murojaat kassa apparati, chek, to'lov, kvitansiya, terminal yoki texnik xizmatimizga tegishli ekanligini aniqlash"""
+        if self.is_time_past_error(text) or self.is_time_past_error(norm_text):
+            return True
+        raw = f"{text or ''} {norm_text or ''}".lower()
+        if not raw.strip():
+            return False
+        pattern = r"\b(?:kassa\w*|aparat\w*|apparat\w*|terminal\w*|smartone|smart\s*one|p3|pos|uskuna|chek\w*|kvitansi\w*|kvitansa\w*|to'?lov\w*|tolov\w*|tulov\w*|abonent\w*|abanit\w*|fiskal\w*|modul\w*|fm|stir|inn|jshshir|qarz\w*|avans\w*|xato\w*|nosoz\w*|ishlamay\w*|chek\s*ur\w*|blok\w*|qulflan\w*|soat\w*|vaqt\w*|ikpu|mxik|internet|tarmoq|wifi|sim\s*karta|simkarta|z\s*hisobot|z\s*otchet|ofd|pechat|lenta|sozla\w*|o'?rnat\w*|yangila\w*|proshivka|tovar\w*|narx\w*|skaner\w*|atkaz\w*|qaytarish|hisobot\w*|36888|36889|406)\b"
+        return bool(re.search(pattern, raw))
 
     def is_keyboard_button_text(self, text: str, norm_text: str) -> bool:
         """Mijoz klaviaturadagi tayyor tugmalarni bosganda yuboriladigan standart xabarlarni aniqlash"""
@@ -766,7 +834,13 @@ class MarsBotEngine:
             "oylik to'lov rekviziti",
             "oylik tolov rekviziti",
             "yillik to'lov rekviziti",
-            "yillik tolov rekviziti"
+            "yillik tolov rekviziti",
+            "soat va vaqtni to'g'rilash",
+            "soat va vaqtni togirlish",
+            "soat va vaqtni to'g'irlash",
+            "soatni to'g'rilash",
+            "soatni togirlish",
+            "soatni to'g'irlash"
         ]
         return any(k in t_low or k in norm for k in btn_keywords)
 
@@ -778,6 +852,10 @@ class MarsBotEngine:
         # Yillik / Fiskal modul bo'lsa, bu yerga kirmaydi
         if any(y in norm_text for y in ["yillik", "fiskal", "modul", "fm"]):
             return False
+
+        pattern_monthly_status = r'(?:\b(oylikchi|oyliknichi|oyligichi|abonentchi|abonentnichi)\b|\b(?:oylik|abonent)\s*(?:t(?:o\'?|o|u)lov)?[\-_]?(?:ichi|chi)\b|\b(?:oylik|abonent)\s+(?:t(?:o\'?|o|u)lov\w*\s+)?(?:qanday|qannay|holati|bormi|qancha)\b)'
+        if re.search(pattern_monthly_status, norm_text):
+            return True
 
         # Agar qarzni tekshirish yoki qancha qarz borligini bilish so'ralayotgan bo'lsa, tekshirishga o'tadi
         if any(c in norm_text for c in [
@@ -791,31 +869,28 @@ class MarsBotEngine:
             "tarix", "hisobot", "xisobot", "oyma-oy", "oyma oy", "kesimida",
             "to'laganman", "to'lagandim", "to'lab qo'ygan", "to'lab qo'ydim", "to'lab qo'ygandim",
             "to'lab bo'lgan", "to'lab bo'ldik", "to'lagandik", "to'laganmiz", "to'ladim",
+            "tulovdim", "to'lovdim", "tolovdim", "tuladim", "toladim", "tulaganman", "tolaganman",
+            "utgan oy", "o'tgan oy", "oldingi oy", "avvalgi oy",
             "yetadigan", "qani", "nega qarz", "nimaga qarz", "qayerdan qarz", "qarzim yo'q",
-            "adash", "xato", "noto'g'ri", "avans", "oldindan to'la", "ortiqcha"
-        ]):
+            "adash", "xato", "noto'g'ri", "notugri", "noyugri", "avans", "oldindan to'la", "ortiqcha"
+        ]) or re.search(r"\b\w+ku\b", norm_text):
             return False
 
         # Boshqa to'lov usullari (shotdan o'tkazish, Payme/Uzum/Alif yoki boshqa video) so'ralgan bo'lsa
         if self.is_payment_method_inquiry(norm_text):
             return False
 
-        # 1. Qisqa aniq so'zlar va iboralar (oyliknichi, oylikchi, oyligichi va h.k.)
+        if self.is_monthly_check_query(norm_text):
+            return False
+
+        # 1. Qisqa aniq to'lash so'zlari va iboralar
         monthly_short_words = [
-            "oylik", "oylikni", "oylikka", "oylikchi", "oyliknichi", "oyligichi", "oyligi", "oyligini",
-            "oylik to'lov", "oylik tolov", "oylik to'lash", "oylik tolash",
+            "oylik to'lash", "oylik tolash",
             "oylik rekvizit", "oylik rekviziti", "oylik rekvizeti",
-            "oylik abonent", "oylik abonent to'lovi", "oylik abonent tulovi",
-            "abonent to'lovi", "abonent tolov", "abonent to'lash",
-            "oylik to'lovichi", "oylik tolovichi", "oylik tolovnichi", "oylik to'lovnichi",
-            "oylik to'lovchi", "oylik tolovchi", "oyliknikichi"
+            "abonent to'lash", "abonent tolash"
         ]
         if norm_text in monthly_short_words:
             return True
-
-        if any(w in norm_text for w in ["oyliknichi", "oylikchi", "oyligichi", "abonentnichi"]):
-            if not any(c in norm_text for c in ["tekshir", "qarz", "muddat"]):
-                return True
 
         # Kontekst: Agar avval yillik to'lov haqida so'ralgan bo'lsa va hozir oylik haqida qisqa so'ralsa
         if session and getattr(session, "last_topic", None) == "pay_yearly":
@@ -854,11 +929,37 @@ class MarsBotEngine:
 
         return False
 
+    def is_advance_payment_query(self, norm_text, text=""):
+        """Mijoz kelgusi oylar (yanvar, fevral, kelasi oy, keyingi yil va h.k.) yoki oldindan to'lov qilmoqchiligini bildirganda"""
+        t = f"{text or ''} {norm_text or ''}".lower()
+        has_dispute_indicators = bool(
+            re.search(r"\b(t(?:o'?|o|u)l(?:a|o|u)v?dim\w*|t(?:o'?|o|u)l(?:a|o|u)gandim\w*|t(?:o'?|o|u)l(?:a|o|u)ganman\w*|nimaga|nega|qani|k(?:o'?|u)rinmay\w*|chiqmay\w*|tushmagan\w*|tushmabdi|xato\w*|noto'?g'?ri\w*|notugri\w*|adash\w*|yo'?qku)\b", t) or
+            re.search(r"\b\w+ku\b", t)
+        )
+        if has_dispute_indicators:
+            return False
+
+        if (
+            re.search(r"\b(yanvar\w*|fevral\w*|mart\w*|aprel\w*|may\w*|iyun\w*|iyul\w*|avgust\w*|sentabr\w*|oktabr\w*|noyabr\w*|dekabr\w*|kelgusi\w*|kelasi\w*|keyingi\w*|kiyingi\w*|oldindan\w*|oldinga\w*|yangi\s*yil\w*)\b", t) and
+            re.search(r"\b(t(?:o'?|o|u)lab\s*q(?:o'?|u)y\w*|t(?:o'?|o|u)lasam\s*(?:b(?:o'?|o)ladimi|mumkinmi|chi)?|t(?:o'?|o|u)lasa\s*b(?:o'?|o)ladimi|t(?:o'?|o|u)lov\s*(?:qilsam|qilmoqchi\w*|qilish\w*|qilmoqchimiz)\b|t(?:o'?|o|u)lamoqchiman\w*|t(?:o'?|o|u)lab\s*q(?:o'?|u)ymoqchiman\w*|t(?:o'?|o|u)lov\s*qilib\s*q(?:o'?|u)y\w*|oldindan\s*t(?:o'?|o|u)la\w*)\b", t)
+        ):
+            return True
+
+        if re.search(r"\b(?:oldindan|oldinga)\s+(?:ham\s+)?t(?:o'?|o|u)l\w+", t):
+            return True
+        if re.search(r"\b(?:yanvar|fevral|mart|aprel|may|iyun|iyul|avgust|sentabr|oktabr|noyabr|dekabr)\s+(?:oyi\s+)?(?:uchun\s+|ga\s+)?(?:ham\s+)?(?:hozir\s+)?(?:oldindan\s+)?(?:t(?:o'?|o|u)lab\s*q(?:o'?|u)y\w*|t(?:o'?|o|u)lasam|t(?:o'?|o|u)lamoqchi\w*|t(?:o'?|o|u)lov\s*qil\w*)", t):
+            return True
+        return False
+
     def is_monthly_check_query(self, norm_text):
         """Oylik to'lovni TEKSHIRISH bo'yicha so'rov (tugagan, kelgan, qancha qarz, tekshirish)"""
         # Yillik / Fiskal modul bo'lsa, bu yerga kirmaydi
         if any(y in norm_text for y in ["yillik", "fiskal", "modul", "fm"]):
             return False
+
+        pattern_monthly_status = r'(?:\b(oylikchi|oyliknichi|oyligichi|abonentchi|abonentnichi)\b|\b(?:oylik|abonent)\s*(?:t(?:o\'?|o|u)lov)?[\-_]?(?:ichi|chi)\b|\b(?:oylik|abonent)\s+(?:t(?:o\'?|o|u)lov\w*\s+)?(?:qanday|qannay|holati|bormi|qancha)\b)'
+        if re.search(pattern_monthly_status, norm_text):
+            return True
 
         # Agar sof rekvizit / to'lash videosi so'ralayotgan bo'lsa va holat/qarz so'ralmagan bo'lsa
         if any(p in norm_text for p in ["rekvizit", "video", "darslik", "qanday to'la", "qayerga to'la"]):
@@ -1146,14 +1247,16 @@ class MarsBotEngine:
             )
 
     def send_monthly_payment_media(self, chat_id, reply_to_id=None):
-        """Oylik to'lov rekviziti va video qo'llanmasini (@POS_Terminal_UzSmart_Bank post 148) mijozga yuborish"""
+        """Oylik to'lov rekviziti va video qo'llanmasini (@POS_Terminal_UzSmart_Bank post 148 va 85) mijozga yuborish"""
         cache = load_media_cache()
-        channel_id = cache.get("channel_id") or getattr(config, "MATERIALS_CHANNEL_ID", -1001641871516)
-        # Oylik abonent to'lash videosi doimo post 148 (kvitansiya yuklash videosi 151 ga adashmasligi shart!)
+        channel_id = getattr(config, "MATERIALS_CHANNEL_ID", -1001641871516)
+        # Oylik abonent to'lash videosi doimo post 148, rekvizit doimo post 85
         oylik_vid = cache.get("oylik_video_msg_id") or 148
         if oylik_vid == 151:
             oylik_vid = 148
         oylik_rek = cache.get("oylik_rekvizit_msg_id") or 85
+        if oylik_rek in [50, 0, None]:
+            oylik_rek = 85
         post_ids = [oylik_vid, oylik_rek]
         seen = set()
         unique_post_ids = [x for x in post_ids if not (x in seen or seen.add(x))]
@@ -1181,8 +1284,8 @@ class MarsBotEngine:
     def send_yearly_payment_media(self, chat_id, reply_to_id=None):
         """Yillik to'lov rekviziti va video qo'llanmasini yangi kanaldan (@POS_Terminal_UzSmart_Bank) mijozga yuborish"""
         cache = load_media_cache()
-        channel_id = cache.get("channel_id") or getattr(config, "MATERIALS_CHANNEL_ID", -1001641871516)
-        # @POS_Terminal_UzSmart_Bank kanalidan: post 145 (yillik fiskal modul to'lovi videosi)
+        channel_id = getattr(config, "MATERIALS_CHANNEL_ID", -1001641871516)
+        # @POS_Terminal_UzSmart_Bank kanalidan: post 145 (yillik fiskal modul to'lovi videosi), post 34 (rekvizit)
         post_ids = [cache.get("yillik_video_msg_id") or 145, cache.get("yillik_rekvizit_msg_id") or 34]
         seen = set()
         unique_post_ids = [x for x in post_ids if not (x in seen or seen.add(x))]
@@ -1303,6 +1406,8 @@ class MarsBotEngine:
         """406 (oflayn rejim muddati) yoki 36889 (day limit / ERROR_RECEIPT_STORE_DAYS_LIMIT_EXCEEDED) xatoligini aniqlash"""
         if not text:
             return False
+        if self.is_time_past_error(text):
+            return False
         norm = text.lower()
         clean_no_space = re.sub(r"[^a-z0-9]", "", norm)
 
@@ -1323,7 +1428,7 @@ class MarsBotEngine:
             "days limit", "days lemet", "dayslimit", "dayslemet",
             "дэй лимит", "дей лимит", "дейлимит", "дэйлимит",
             "receipt_store_days_limit", "store_days", "receipt store days limit", "days_limit",
-            "limit exceeded", "limit_exceeded", "limit_e", "error_receipt",
+            "limit exceeded", "limit_exceeded", "limit_e", "error_receipt_store_days",
             "limit ashebka", "limit oshibka", "limit xato", "limit xatolik", "limit ashibka",
             "lemet ashebka", "lemet oshibka", "lemet xato", "lemet xatolik", "lemet ashibka",
             "kunlik limit", "kunlik lemet", "smena limiti", "smena limit",
@@ -1365,17 +1470,21 @@ class MarsBotEngine:
             "📟 *Agar aparatingiz baribir ishlamayotgan bo'lsa*, quyidagi **«📟 Yillik fiskal modul to'lovini tekshirish»** tugmasini bosing."
         )
 
-    def get_offline_limit_keyboard(self) -> dict:
+    def get_main_keyboard(self) -> dict:
+        """Asosiy standart klaviatura (barcha asosiy tugmalar doimo chiqib turishi uchun)"""
         return {
             "keyboard": [
+                [{"text": "📊 To'lovlar tarixi va hisoboti"}],
                 [{"text": "📟 Yillik fiskal modul to'lovini tekshirish"}],
-                [{"text": "💳 Oylik abonent to'lovi hisob raqami"}],
-                [{"text": "🧾 Yillik fiskal modul to'lovi hisob raqami"}]
+                [{"text": "💳 Oylik abonent to'lovi hisob raqami"}, {"text": "🧾 Yillik fiskal modul to'lovi hisob raqami"}],
+                [{"text": "🕒 Soat va vaqtni to'g'rilash"}]
             ],
             "resize_keyboard": True,
-            "one_time_keyboard": True,
-            "selective": True
+            "one_time_keyboard": False
         }
+
+    def get_offline_limit_keyboard(self) -> dict:
+        return self.get_main_keyboard()
 
     def is_not_resolved_or_complaint(self, norm_text: str) -> bool:
         """Mijoz video yoki ko'rsatma yordam bermaganini, muammo baribir qolganini bildirishi"""
@@ -1394,7 +1503,7 @@ class MarsBotEngine:
         ]
         return any(p in norm_text for p in phrases)
 
-    def send_clock_solution_media(self, chat_id, reply_to_id=None):
+    def send_clock_solution_media(self, chat_id, reply_to_id=None, is_time_past_error=False):
         """Kassa apparati soatini to'g'irlash bo'yicha video qo'llanmani (post #141) mijozga reply qilib yuborish"""
         cache = load_media_cache()
         channel_id = cache.get("channel_id") or getattr(config, "MATERIALS_CHANNEL_ID", -1001641871516)
@@ -1411,15 +1520,27 @@ class MarsBotEngine:
         except Exception as e:
             print(f"[CLOCK_MEDIA] Video #{post_id} yuborishda xatolik: {e}")
 
-        resp_text = (
-            f"🕒 *Kassa apparatida sana va vaqtni (soatni) to'g'rilash:*\n\n"
-            f"📹 Kassa apparatingiz soatini to'g'ri sozlash uchun yuqoridagi video qo'llanmada ko'rsatilgan amallarni bajaring.\n\n"
-            f"👉 Videoda ko'rsatilgandek apparat sozlamalariga kiring va sana hamda vaqtni to'g'rilab qo'ying.\n\n"
-            f"🔐 *Parol bo'yicha muhim ko'rsatma:*\n"
-            f"Agar aparatingiz soatni to'g'irlash jarayonida parol so'rasa yoki *«Parol noto'g'ri»* desa, quyidagi parollarni terib ko'ring:\n"
-            f"1️⃣ `12341234`\n"
-            f"2️⃣ `123498765`"
-        )
+        if is_time_past_error:
+            resp_text = (
+                f"⚠️ *Kassa apparatidagi 36888 (ERROR_RECEIPT_TIME_PAST) xatoligi:*\n\n"
+                f"Ushbu xatolik apparatingizning **soati yoki sanasi (vaqti) noto'g'ri** ekanligini yoki real vaqtdan orqada qolganligini bildiradi.\n\n"
+                f"📹 **Soat va sanani to'g'rilash uchun** yuqoridagi video qo'llanmada ko'rsatilgandek bajaring.\n\n"
+                f"🔐 *Sozlamalarga (nastroykaga) kirish parollari:*\n"
+                f"1️⃣ `12341234`\n"
+                f"2️⃣ `123498765`\n\n"
+                f"📶 *Muhim ko'rsatma:* Kassa apparatingizning internet aloqasini (Wi-Fi yoki SIM-karta) ham albatta tekshiring — apparat internetga ulangan bo'lsa, vaqt avtomatik sinxronlanadi va to'g'rilanadi."
+            )
+        else:
+            resp_text = (
+                f"🕒 *Kassa apparatida sana va vaqtni (soatni) to'g'rilash:*\n\n"
+                f"📹 Kassa apparatingiz soatini to'g'ri sozlash uchun yuqoridagi video qo'llanmada ko'rsatilgan amallarni bajaring.\n\n"
+                f"👉 Videoda ko'rsatilgandek apparat sozlamalariga kiring va sana hamda vaqtni to'g'rilab qo'ying.\n\n"
+                f"🔐 *Parol bo'yicha muhim ko'rsatma:*\n"
+                f"Agar aparatingiz soatni to'g'irlash jarayonida parol so'rasa yoki *«Parol noto'g'ri»* desa, quyidagi parollarni terib ko'ring:\n"
+                f"1️⃣ `12341234`\n"
+                f"2️⃣ `123498765`\n\n"
+                f"📶 *Muhim ko'rsatma:* Shuningdek, apparatingizning internet aloqasini (Wi-Fi yoki SIM-karta) ham tekshirib ko'ring."
+            )
         if not sent:
             resp_text += f"\n\n👉 [Video qo'llanmani ko'rish uchun havola](https://t.me/POS_Terminal_UzSmart_Bank/{post_id})"
 
@@ -1482,12 +1603,29 @@ class MarsBotEngine:
         has_issue = any(w in clean for w in ["notogri", "notugri", "xato", "nima", "qanaqa", "qanday", "sorayapti", "surayapti", "teraman", "kiritaman", "qaysi", "boshqa"])
         return has_parol and has_issue
 
+    def is_time_past_error(self, text: str) -> bool:
+        """Kassa apparatidagi 36888 / ERROR_RECEIPT_TIME_PAST (vaqt/soat noto'g'ri) xatoligini aniqlash"""
+        if not text:
+            return False
+        clean = str(text).lower()
+        clean = clean.replace("'", "").replace("`", "").replace("ʻ", "").replace("’", "")
+        if "36888" in clean:
+            return True
+        if "time_past" in clean or "time past" in clean or "timepast" in clean:
+            return True
+        if "receipt_time" in clean or "receipt time" in clean:
+            return True
+        return False
+
     def is_clock_problem_query(self, norm_text: str, text: str = "") -> bool:
         """Kassa apparati soati yoki vaqti noto'g'ri / soatni to'g'irlash bo'yicha so'rovlarni aniqlash"""
         if not norm_text and not text:
             return False
 
         combined = f"{norm_text} {text}".lower()
+        if self.is_time_past_error(combined):
+            return True
+
         # Apostroflarni olib tashlab tozalash (o' -> o, g' -> g)
         clean = combined.replace("'", "").replace("`", "").replace("ʻ", "").replace("’", "")
         clean = re.sub(r"[^\w\s]", " ", clean)
@@ -1551,6 +1689,10 @@ class MarsBotEngine:
 
     def is_yearly_check_query(self, norm_text):
         """Yillik to'lov / Fiskal modul to'lovini TEKSHIRISH (tugagan, kelgan, muddat, qarz)"""
+        pattern_yearly_status = r'(?:\b(yilli[kg]chi|yilli[kg]nichi|yilli[kg]ichi|fiskalchi|fiskalnichi|fm[\-_]?nichi|fm[\-_]?chi|modulnichi|modulchi)\b|\b(?:yilli[kg]|fiskal\s*modul|fiskal|fm)\s*(?:t(?:o\'?|o|u)lov)?[\-_]?(?:ichi|chi)\b|\b(?:yilli[kg]|fiskal\s*modul|fiskal|fm)\s+(?:t(?:o\'?|o|u)lov\w*\s+)?(?:qanday|qannay|holati|bormi|qancha)\b)'
+        if re.search(pattern_yearly_status, norm_text):
+            return True
+
         # Agar sof rekvizit / to'lash videosi so'ralayotgan bo'lsa va holat/qarz so'ralmagan bo'lsa
         if any(p in norm_text for p in ["rekvizit", "video", "darslik", "qanday to'la", "qayerga to'la"]):
             if not any(c in norm_text for c in ["tekshir", "qarz", "tugag", "kelgan", "muddat", "shekilli"]):
@@ -1602,22 +1744,15 @@ class MarsBotEngine:
         if re.search(r"\b(yo'?q|yuq)\b", norm_text):
             return False
 
-        # 1. Qisqa aniq so'zlar va iboralar (yilliknichi, yillikchi, yilligichi va h.k.)
+        # 1. Qisqa aniq to'lash so'zlari va iboralar
         yearly_short_words = [
-            "yillik", "yillikni", "yillikka", "yillikchi", "yilliknichi", "yilligichi", "yilligi", "yilligini",
-            "yillik tolov", "yillik to'lov", "yillik tolash", "yillik to'lash",
+            "yillik tolash", "yillik to'lash",
             "yillik rekvizit", "yillik rekviziti", "yillik rekvizeti",
             "feskal modul tulovini tulash", "fiskal modul tolash", "fiskal modul to'lash",
-            "fiskal modul rekvizit", "fm rekvizit", "fm to'lash",
-            "yillik to'lovichi", "yillik tolovichi", "yillik tolovnichi", "yillik to'lovnichi",
-            "yillik to'lovchi", "yillik tolovchi", "yilliknikichi"
+            "fiskal modul rekvizit", "fm rekvizit", "fm to'lash"
         ]
         if norm_text in yearly_short_words:
             return True
-
-        if any(w in norm_text for w in ["yilliknichi", "yillikchi", "yilligichi", "fiskalnichi", "fmnichi", "modulnichi"]):
-            if not any(c in norm_text for c in ["tekshir", "qarz", "muddat"]):
-                return True
 
         # Kontekst: Agar avval oylik to'lov haqida so'ralgan bo'lsa va hozir yillik haqida qisqa so'ralsa
         if session and getattr(session, "last_topic", None) == "pay_monthly":
@@ -1644,6 +1779,14 @@ class MarsBotEngine:
 
         # Agar aynan yillik / fiskal modul tekshiruvi so'ralgan bo'lsa, bu yerga kirmaydi
         if any(y in norm_text for y in ["yillik", "fiskal", "modul", "fm"]):
+            return False
+
+        # Agar apparat yonmayotgani / yoqilmayotgani / zaryad olmagani (quvvat muammosi) bo'lsa, bu yerga kirmaydi
+        if any(w in norm_text for w in [
+            "yonmay", "yonmiy", "yonmi", "yomay", "yomiy", "yoqilmay", "yoqilmi",
+            "yongani yo", "o'chib qol", "ochib qol", "uchib qol",
+            "zaryad olm", "zaryadka olm", "zaryad yem"
+        ]):
             return False
 
         # 1. Kassa apparati so'zlari
@@ -1974,7 +2117,7 @@ class MarsBotEngine:
         tech_chat_text = (
             f"🚨 *Yangi murojaat:*\n\n"
             f"{alert_text}\n\n"
-            f"💬 _Javob berish yoki qabul qilish uchun ushbu xabarga «Reply» (Javob) qilib yozing yoki «+» yuboring._"
+            f"💬 _Qabul qilish uchun «+», suhbatni yakunlash uchun esa «-» yuboring._"
         )
         photo_file_id = getattr(session, "last_photo_file_id", None)
         for adm_id in target_ids:
@@ -2163,10 +2306,18 @@ class MarsBotEngine:
             "nimaga qarz", "nimaga qarzdorlik", "nega qarz", "nega qarzdorlik",
             "qayerdan qarz", "qayerdan qarzdorlik", "qarzim yo'q", "qarz yo'q", "qarz yo'q edi", "qarzdor emas",
             "qarz emasman", "qarz emasmiz", "qarz chiqaryapti", "qarz ko'rsatyapti",
-            "adashyapsiz", "noto'g'ri", "xato hisoblangan", "noto'g'ri hisoblangan"
+            "adashyapsiz", "noto'g'ri", "notugri", "noyugri", "xato hisoblangan", "noto'g'ri hisoblangan",
+            "noto'g'ri hisoblayapsiz", "notugri hisoblayapsila", "xato hisoblayapsiz",
+            "ko'rinmayapti", "korinmayapti", "chiqmayapti", "tushmagan", "to'lanmagan bo'lib", "tulanmagan bolib", "to'lanmagan chiqaryapti"
         ]
 
         if any(p in norm_text for p in phrases):
+            return True
+
+        months_pattern = r"(?:yanvar|fevral|mart|aprel|may|iyun|iyul|avgust|sentabr|sentyabr|oktabr|oktyabr|noyabr|dekabr)"
+        if re.search(rf"\b{months_pattern}\w*\b", norm_text) and re.search(r"\b(t(?:o'?|o|u)la\w*|pul\w*)\b", norm_text):
+            return True
+        if re.search(r"\b(k(?:o'?|u)rinmay\w*|tushmagan\w*|chiqmay\w*|tulanmagan\w*|to'?lanmagan\w*)\b", norm_text) and re.search(r"\b(t(?:o'?|o|u)lov|pul)\b", norm_text):
             return True
 
         # Tarix yoki hisobot so'zi bo'lsa
@@ -2359,7 +2510,22 @@ class MarsBotEngine:
         if text:
             direct_inn = self.extract_inn(text)
             if direct_inn:
+                if session:
+                    session.is_reset_fresh = False
                 return direct_inn
+
+        # Agar mijoz /salombot orqali xotirasini tozalagan bo'lsa (yangi mijoz):
+        # Guruhdagi boshqa shaxslarning yoki guruhning eski xotirasidagi INN raqamini unga aslo ulab qo'ymaslik kerak!
+        if session and getattr(session, "is_reset_fresh", False):
+            if message:
+                reply_to = message.get("reply_to_message")
+                if reply_to:
+                    reply_text = reply_to.get("text") or reply_to.get("caption") or ""
+                    reply_inn = self.extract_inn(reply_text)
+                    if reply_inn:
+                        session.is_reset_fresh = False
+                        return reply_inn
+            return None
 
         # 2. Sessiyadan olish (Mijozning 8 soatlik shaxsiy xotirasi)
         if session and getattr(session, "inn", None):
@@ -2374,8 +2540,8 @@ class MarsBotEngine:
                 if reply_inn:
                     return reply_inn
 
-        # 4. Guruh / chat umumiy xotirasidan (guruhdagi har qanday xodim uchun 8 soatlik xotira)
-        if chat_id:
+        # 4. Guruh / chat umumiy xotirasidan (agar sessiya reset qilinmagan bo'lsa)
+        if chat_id and not (session and getattr(session, "is_reset_fresh", False)):
             chat_info = session_mgr.get_chat_info(chat_id)
             if chat_info.get("inn"):
                 return str(chat_info["inn"]).strip()
@@ -2398,13 +2564,6 @@ class MarsBotEngine:
             if ticket and ticket.get("inn"):
                 return str(ticket.get("inn")).strip()
 
-        # 8. Chatdagi boshqa faol sessiyalardan qidirish
-        if chat_id:
-            with session_mgr._lock:
-                for s in session_mgr.sessions.values():
-                    if str(s.chat_id) == str(chat_id) and getattr(s, "inn", None) and not s.is_expired():
-                        return str(s.inn).strip()
-
         return None
 
     def handle_payment_history(self, chat_id, message_id, reply_to_id, session, text="", message=None, user_id=None):
@@ -2418,24 +2577,25 @@ class MarsBotEngine:
             info = excel_service.find_by_identifier(inn_to_use)
             if info:
                 norm_check = self.normalize_text(text) if text else ""
+                months_p = r"(?:yanvar|fevral|mart|aprel|may|iyun|iyul|avgust|sentabr|sentyabr|oktabr|oktyabr|noyabr|dekabr)"
                 is_dispute = any(k in norm_check for k in [
                     "yetadigan", "yetardi", "yetadi", "qo'ygandimku", "to'lagandimku", "to'laganmanku",
-                    "noto'g'ri", "xato", "adash", "qayerga ketdi", "pulim qani", "nega qarz", "nimaga qarz"
-                ])
+                    "noto'g'ri", "notugri", "noyugri", "xato", "adash", "qayerga ketdi", "pulim qani", "nega qarz", "nimaga qarz",
+                    "ko'rinmay", "korinmay", "chiqmay", "tushmagan", "to'lanmagan", "tulanmagan"
+                ]) or bool(re.search(rf"\b{months_p}\w*\b", norm_check) and re.search(r"\b(t(?:o'?|o|u)la\w*|pul\w*)\b", norm_check))
                 if is_dispute:
                     if session and getattr(session, "history_shown", False):
                         resp = (
-                            f"ℹ️ *{info.get('org_name', 'Tashkilotingiz')}* bo'yicha to'lovlar hisoboti yuqoridagi jadvalda ko'rsatilgan.\n\n"
-                            f"Agar siz keyingi oy uchun ham to'lov qilgan bo'lsangiz yoki amalga oshirgan to'lovingiz ushbu hisobotda aks etmagan bo'lsa, "
-                            f"iltimos, **to'lov kvitansiyasini (chek rasmi yoki PDF shaklida)** shu yerga yuboring.\n\n"
-                            f"To'lov chekini yuborishingiz bilan mutaxassislarimiz to'lovingizni tekshirib, darhol tizimga kiritib berishadi."
+                            "Agar biror oydagi qilgan to'lovingiz to'lov tarixida ko'rinmagan bo'lsa, "
+                            "aynan o'sha oyda to'lagan to'lovingizning to'lov kvitansiyasini (chek rasmi yoki PDF shaklida) bizga yuboring. "
+                            "Mutaxassislarimiz to'lovingizni tekshirib, darhol hisobga kiritib berishadi."
                         )
                     else:
                         table_txt = excel_service.get_payment_history_text(info)
                         resp = (
                             f"{table_txt}\n\n"
-                            f"⚠️ *Agar siz keyingi oy uchun ham to'lov qilgan bo'lsangiz yoki to'lovingiz hisobotda ko'rinmayotgan bo'lsa, "
-                            f"iltimos, to'lov kvitansiyasini (chek rasmi yoki PDF) yuboring.*"
+                            f"Agar biror oydagi qilgan to'lovingiz to'lov tarixida ko'rinmagan bo'lsa, "
+                            f"aynan o'sha oyda to'lagan to'lovingizning to'lov kvitansiyasini (chek rasmi yoki PDF shaklida) bizga yuboring. Mutaxassislarimiz to'lovingizni tekshirib, darhol hisobga kiritib berishadi."
                         )
                     if session:
                         session.state = "AWAITING_RECEIPT"
@@ -2486,26 +2646,34 @@ class MarsBotEngine:
         # Matnda yoki sessiyada FM raqami bormi?
         found_fm = self.extract_fm(text) if text else None
         fm_to_use = found_fm or (getattr(session, "fm_number", None) if session else None)
+        inn_to_use = getattr(session, "inn", None) if session else None
+        if not inn_to_use:
+            inn_to_use = self.resolve_inn(session, text=text, chat_id=chat_id, user_id=user_id)
+        if not fm_to_use and inn_to_use:
+            info = excel_service.find_by_identifier(inn_to_use)
+            if info and info.get("active_count") == 1 and info.get("pos_list"):
+                cand = info["pos_list"][0].get("pos_id", "")
+                if cand and self.is_valid_fm_value(cand):
+                    fm_to_use = cand
 
         if fm_to_use and self.is_valid_fm_value(fm_to_use):
             resp = (
-                f"Uzr, fiskal modulning to'lovga aynan qachon kelishi bizga ko'rinmaydi. "
-                f"Men faqat apparat 1 yillik to'loviga kelganligi yoki faolligini tekshirib bera olaman.\n\n"
-                f"Hozir apparatingiz holatini tekshirib bermoqdaman 👇"
+                f"Hozir apparatingizning yillik fiskal modul holatini tekshirib bermoqdaman 👇"
             )
             self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
             self.process_fm_check(chat_id, reply_to_id, reply_to_id, session, first_name, username, user_id, text, norm_text, fm_to_use)
             return
 
         resp = (
-            f"Uzr, men faqat yillik to'loviga kelgani yoki faolligini tekshirib bera olaman, qachon kelishi menga ko'rinmaydi.\n\n"
-            f"Aparatingiz to'lovga kelgan yoki kelmaganini tekshirish uchun chekning pastki qismidagi **fiskal modul raqamini** yuboring.\n\n"
-            f"ℹ️ *Ma'lumot uchun:* Fiskal modul raqami kassa chekining eng pastki qismida **«FM raqami»** deb yozilgan bo'limda ko'rsatiladi."
+            "Yillik fiskal modul to'lovingizni tekshirib berishimni istasangiz, aparatingizning fiskal modul raqamini yuboring.\n\n"
+            "ℹ️ *Ma'lumot uchun:* Fiskal modul raqami aparatingiz chiqargan chekning pastki qismida **«FM raqami»** deb yozilgan bo'limda ko'rsatiladi."
         )
         if session:
             session.state = "AWAITING_FM"
             session.last_intent = "check_yearly"
-            session.add_dialog_message("bot", resp, intent="CHECK_YEARLY_EXPIRATION")
+            if inn_to_use:
+                session.inn = inn_to_use
+            session.add_dialog_message("bot", resp, intent="CHECK_YEARLY")
             session_mgr.save_sessions()
 
         self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
@@ -2657,22 +2825,33 @@ class MarsBotEngine:
             self.handle_payment_history(chat_id, message_id, reply_to_id, session, text=text, message=message, user_id=user_id)
             return True
 
-        # 2.1 HANDLE_PAYMENT_DISPUTE: To'lovdan norozilik yoki keyingi oyga to'langanligi da'vosi
+        # 2.1 HANDLE_PAYMENT_DISPUTE: To'lovdan norozilik, ma'lum bir oy to'lovi ko'rinmay qolganligi yoki keyingi oyga to'langanligi da'vosi
         elif action == "HANDLE_PAYMENT_DISPUTE" or intent == "PAYMENT_DISPUTE":
-            org_name = getattr(session, "org_name", "") or "Tashkilotingiz"
-            inn_str = f" (STIR: `{session.inn}`)" if getattr(session, "inn", None) else ""
             resp = (
-                f"ℹ️ *{org_name}*{inn_str} bo'yicha to'lovlar hisoboti yuqoridagi jadvalda ko'rsatilgan.\n\n"
-                f"Agar siz keyingi oy uchun ham to'lov qilgan bo'lsangiz yoki amalga oshirgan to'lovingiz ushbu hisobotda aks etmagan bo'lsa, "
-                f"iltimos, **to'lov kvitansiyasini (chek rasmi yoki PDF shaklida)** shu yerga yuboring.\n\n"
-                f"To'lov chekini yuborishingiz bilan mutaxassislarimiz to'lovingizni tekshirib, darhol tizimga kiritib berishadi."
+                "Agar biror oydagi qilgan to'lovingiz to'lov tarixida ko'rinmagan bo'lsa, "
+                "aynan o'sha oyda to'lagan to'lovingizning to'lov kvitansiyasini (chek rasmi yoki PDF shaklida) bizga yuboring. "
+                "Mutaxassislarimiz to'lovingizni tekshirib, darhol hisobga kiritib berishadi."
             )
             if session:
                 session.state = "AWAITING_RECEIPT"
                 session.last_topic = "payment_dispute"
                 session.add_dialog_message("bot", resp, intent="PAYMENT_DISPUTE")
                 session_mgr.save_sessions()
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
+            return True
+
+        # 2.15 HANDLE_ADVANCE_PAYMENT: Kelgusi oylar (yanvar va h.k.) yoki oldindan to'lov qilish so'rovi
+        elif action == "HANDLE_ADVANCE_PAYMENT" or intent == "ADVANCE_PAYMENT_INQUIRY":
+            resp = (
+                "Ha, bemalol! Klaviyaturangizdagi [💳 Oylik abonent to'lovi hisob raqami] tugmasini bosing "
+                "yoki menga «Oylik to'lov to'lash» deb yozing."
+            )
+            if session:
+                session.state = "NORMAL"
+                session.last_topic = "pay_monthly"
+                session.add_dialog_message("bot", resp, intent="ADVANCE_PAYMENT_INQUIRY")
+                session_mgr.save_sessions()
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return True
 
         # 2.2 SEND_OFFICE_LOCATION: Ofis manzili, lokatsiya va telefonlar
@@ -2687,7 +2866,7 @@ class MarsBotEngine:
                 session.last_topic = "office_location"
                 session.add_dialog_message("bot", resp, intent="OFFICE_LOCATION")
                 session_mgr.save_sessions()
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return True
 
         # 3. SEND_RECEIPT_GUIDE: Kvitansiya qanday olinishi videosi (Post 151)
@@ -2699,12 +2878,85 @@ class MarsBotEngine:
 
         # 4. SEND_CLOCK_GUIDE: Soat / vaqt muammosi
         elif action == "SEND_CLOCK_GUIDE" or intent == "CLOCK_PROBLEM":
+            is_time_past = self.is_time_past_error(text) or self.is_time_past_error(norm_text)
             if session:
                 session.clock_video_sent = True
                 session_mgr.save_sessions()
             if prefix:
                 self.bot.send_message(chat_id, f"{prefix}📹 Kassa apparatida vaqt va soatni to'g'irlash bo'yicha video qo'llanma quyida yuborildi 👇", reply_to_message_id=reply_to_id)
-            self.send_clock_solution_media(chat_id, reply_to_id=reply_to_id)
+            self.send_clock_solution_media(chat_id, reply_to_id=reply_to_id, is_time_past_error=is_time_past)
+            return True
+
+        # 4.2. HANDLE_POS_POWER_ISSUE: Kassa apparati yonmayotgani / yoqilmayotgani / zaryad olmagani
+        elif action == "HANDLE_POS_POWER_ISSUE" or intent == "POS_POWER_ISSUE":
+            if session:
+                session.state = "NORMAL"
+                session_mgr.save_sessions()
+            resp = (
+                f"{prefix}🔌 *Kassa apparatingiz yonmayotgan (yoqilmayotgan) bo'lsa, quyidagi amallarni bajaring:*\n\n"
+                f"1️⃣ **Zaryadni tekshiring:** Apparatingiz zaryadi borligini tekshiring, uni zaryadlash moslamasiga (zaryadkaga) qo'ying va kamida 15-20 daqiqa quvvatlanishini kuting (zaryad olayotgan chiroq indikatori yonishiga e'tibor bering).\n\n"
+                f"2️⃣ **Batareyani chiqarib qayta qo'yish:** Kassa apparatining orqa qopqog'ini ochib, batareyasini (akkumulyatorini) chiqarib oling. So'ngra batareyani kontaktlariga to'g'ri moslab, qaytadan joyiga mahkam o'rnating.\n\n"
+                f"3️⃣ **Qayta yoqib ko'rish:** Yoqish (quvvat) tugmasini 5-10 soniya davomida bosib turing.\n\n"
+                f"⚠️ **Muhim:** Agar yuqoridagi barcha amallarni bajarganingizdan keyin ham apparat baribir yoqilmasa yoki ishlamasa, apparatni tekshiruvdan o'tkazish va ta'mirlab berishimiz uchun **Texnik xizmat ko'rsatish markazimizga** olib kelishingiz lozim.\n\n"
+                f"🏢 *{config.COMPANY_NAME}*\n"
+                f"📍 *Manzilimiz:* Qashqadaryo viloyati, Shahrisabz shahar, Sheroziy ko'chasi 1-uy.\n"
+                f"📞 *Aloqa uchun:* {config.COMPANY_PHONE}, +998 91 945 32 89\n"
+                f"⏰ *Ish vaqti:* Dushanba - Shanba, 09:00 dan 18:00 gacha."
+            )
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
+            return True
+
+        # 4.5. PROCESS_OFFLINE_LIMIT: 406 yoki Day Limit (oflayn rejim / 36889) xatoligi
+        elif action == "PROCESS_OFFLINE_LIMIT" or intent == "OFFLINE_LIMIT_ERROR":
+            if session:
+                session.unclear_count = 0
+                session.offline_limit_error_active = True
+                session_mgr.save_sessions()
+
+            found_fm = self.extract_fm(text) if text else None
+            fm_to_use = found_fm or (getattr(session, "fm_number", None) if session else None)
+            inn_to_use = getattr(session, "inn", None) if session else None
+            if not inn_to_use:
+                inn_to_use = self.resolve_inn(session, text=text, chat_id=chat_id, user_id=user_id)
+            if not fm_to_use and inn_to_use:
+                info = excel_service.find_by_identifier(inn_to_use)
+                if info and info.get("active_count") == 1 and info.get("pos_list"):
+                    cand = info["pos_list"][0].get("pos_id", "")
+                    if cand and self.is_valid_fm_value(cand):
+                        fm_to_use = cand
+
+            if fm_to_use and self.is_valid_fm_value(fm_to_use):
+                expl = (
+                    "⚠️ *Kassa apparatingizdagi 406 (Day Limit / oflayn rejim) xatoligi:*\n\n"
+                    "Ushbu xatolik apparatning **yillik fiskal modul to'lovi** muddati tugaganida yoki apparatning **soati (vaqti)** noto'g'ri bo'lganda yoki **internet** aloqasida uzilish bo'lganda yuzaga keladi.\n"
+                    "ℹ️ *Muhim:* Ushbu xatolikning **oylik abonent to'loviga aloqasi yo'q**.\n\n"
+                    f"Hozir apparatingizning (*FM: `{fm_to_use}`*) yillik fiskal modul holatini tekshirib bermoqdaman 👇"
+                )
+                if prefix:
+                    expl = f"{prefix}{expl}"
+                self.bot.send_message(chat_id, expl, reply_to_message_id=reply_to_id)
+                self.process_fm_check(chat_id, message_id, reply_to_id, session, first_name, username, user_id, text, norm_text, fm_to_use)
+                return True
+
+            resp = (
+                "⚠️ *Kassa apparatingizdagi ushbu nosozlik (406 / Day Limit xatoligi)* odatda apparatning **yillik fiskal modul to'lovi** muddati tugaganida yoki apparatning **soati (sana va vaqti)** noto'g'ri bo'lganda yoki **internet** yaxshi ishlamaganda yuzaga keladi.\n\n"
+                "ℹ️ *Muhim ma'lumot:* Ushbu xatolikning **oylik abonent to'loviga aloqasi yo'q** (agar oylik to'lagan bo'lsangiz ham, bu xatolik faqat yillik to'lov, internet yoki soatga bog'liq).\n\n"
+                "🔧 *Muammoni bartaraf qilish uchun:*\n"
+                "• Apparatdagi internet aloqasini tekshiring;\n"
+                "• Soat va sana to'g'riligini tekshiring;\n"
+                "• Apparatni internetga ulangan holda o'chirib, qayta yoqing.\n\n"
+                "📟 Apparatingizning **yillik to'lovi holatini tekshirish uchun** chekning pastki qismidagi **FM raqamini** yuboring yoki quyidagi tugmani bosing."
+            )
+            if prefix:
+                resp = f"{prefix}{resp}"
+            if session:
+                session.state = "AWAITING_FM"
+                session.last_intent = "check_yearly"
+                session.add_dialog_message("bot", resp, intent="OFFLINE_LIMIT")
+                session_mgr.save_sessions()
+
+            reply_markup = self.get_main_keyboard()
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=reply_markup)
             return True
 
         # 5. PROCESS_IKPU: IKPU xatoligi
@@ -2734,8 +2986,8 @@ class MarsBotEngine:
                 session.state = "NORMAL"
                 session.last_topic = "pay_monthly"
                 session_mgr.save_sessions()
-            if prefix:
-                self.bot.send_message(chat_id, f"{prefix}Oylik abonent to'lovi hisob raqami va to'lov videosi quyida yuborildi 👇", reply_to_message_id=reply_to_id)
+            intro = f"{prefix}Oylik abonent to'lovi hisob raqami va to'lov videosi quyida yuborildi 👇" if prefix else "💳 Oylik abonent to'lovi hisob raqami va to'lov videosi quyida yuborildi 👇"
+            self.bot.send_message(chat_id, intro, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             self.send_monthly_payment_media(chat_id, reply_to_id=reply_to_id)
             return True
 
@@ -2745,14 +2997,8 @@ class MarsBotEngine:
                 session.state = "NORMAL"
                 session.last_topic = "pay_yearly"
                 session_mgr.save_sessions()
-            if prefix:
-                self.bot.send_message(chat_id, f"{prefix}Yillik Fiskal Modul to'lovi hisob raqami va to'lov videosi quyida yuborildi 👇", reply_to_message_id=reply_to_id)
-            self.send_yearly_payment_media(chat_id, reply_to_id=reply_to_id)
-            return True
-            if session:
-                session.state = "NORMAL"
-                session.last_topic = "pay_yearly"
-                session_mgr.save_sessions()
+            intro = f"{prefix}Yillik Fiskal Modul to'lovi hisob raqami va to'lov videosi quyida yuborildi 👇" if prefix else "🧾 Yillik Fiskal Modul to'lovi hisob raqami va to'lov videosi quyida yuborildi 👇"
+            self.bot.send_message(chat_id, intro, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             self.send_yearly_payment_media(chat_id, reply_to_id=reply_to_id)
             return True
 
@@ -2770,7 +3016,7 @@ class MarsBotEngine:
                 f"Tashkilotingizning INN yoki JSHSHIR raqamini yuboring.\n\n"
                 f"ℹ️ *Ma'lumot uchun:* Tashkilotingiz INN yoki JSHSHIR raqami aparatingiz chiqargan chekda *STIR* deb yozilgan bo'limida ko'rsatilgan."
             )
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return True
 
         # 9. CHECK_YEARLY: Yillik to'lovni tekshirish
@@ -2793,11 +3039,10 @@ class MarsBotEngine:
                 session.last_intent = "check_yearly"
                 session_mgr.save_sessions()
             resp = (
-                f"Uzr, men faqat yillik to'loviga kelgani yoki faolligini tekshirib bera olaman, qachon kelishi menga ko'rinmaydi.\n\n"
-                f"Aparatingiz to'lovga kelgan yoki kelmaganini tekshirish uchun chekning pastki qismidagi **fiskal modul raqamini** yuboring.\n\n"
-                f"ℹ️ *Ma'lumot uchun:* Fiskal modul raqami kassa chekining eng pastki qismida **«FM raqami»** deb yozilgan bo'limda ko'rsatiladi."
+                "Yillik fiskal modul to'lovingizni tekshirib berishimni istasangiz, aparatingizning fiskal modul raqamini yuboring.\n\n"
+                "ℹ️ *Ma'lumot uchun:* Fiskal modul raqami aparatingiz chiqargan chekning pastki qismida **«FM raqami»** deb yozilgan bo'limda ko'rsatiladi."
             )
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return True
 
         # 9.5. EXPLAIN_YEARLY_LIMITATION: Yillik to'lov qachongacha yetishi/kelishi so'ralganda
@@ -2815,7 +3060,7 @@ class MarsBotEngine:
                 session.state = "AWAITING_RECEIPT"
                 session_mgr.save_sessions()
             resp = "🧾 *To'lovingizni hisobga olishimiz uchun, iltimos, to'lov kvitansiyasini (chek rasmi yoki PDF shaklida) yuboring.*"
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return True
 
         # 11. CONNECT_OPERATOR: Texnik / Admin so'ralganda
@@ -2843,7 +3088,7 @@ class MarsBotEngine:
             if session:
                 session.state = "AWAITING_REKVIZIT_CHOICE"
                 session_mgr.save_sessions()
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return True
 
         # 13.5. ACKNOWLEDGE_WAITING / WAITING_PROMISE: Mijoz kutib turishni yoki so'ralgan ma'lumotni hozir tashlashini bildirganda
@@ -2854,25 +3099,18 @@ class MarsBotEngine:
             oylik_holat = getattr(session, "oylik_holat", None) if session else None
             recent_summary = session.get_dialog_summary(4).lower() if (session and hasattr(session, "get_dialog_summary")) else ""
 
-            if current_state == "AWAITING_INN" or (fm_holat == "toza" and oylik_holat != "toza") or "stir" in recent_summary or "inn" in recent_summary:
-                resp = "Xo'p, kutib turaman. STIR (INN) raqamingizni yuborishingiz bilan oylik abonent holatini tekshirib, texnik mutaxassisimizga ulayman."
-                if session:
+            if session:
+                if current_state == "AWAITING_INN" or (fm_holat == "toza" and oylik_holat != "toza") or "stir" in recent_summary or "inn" in recent_summary:
                     session.state = "AWAITING_INN"
-            elif current_state == "AWAITING_FM" or "fiskal modul" in recent_summary or "fm raqami" in recent_summary:
-                resp = "Xo'p, kutib turaman. Apparatingiz chiqargan chekdagi FM raqamini yuborishingiz bilan yillik fiskal modul to'lovini darhol tekshirib beraman."
-                if session:
+                elif current_state == "AWAITING_FM" or "fiskal modul" in recent_summary or "fm raqami" in recent_summary:
                     session.state = "AWAITING_FM"
-            elif current_state == "AWAITING_ERROR_PHOTO" or "rasm" in recent_summary:
-                resp = "Xo'p, bemalol, kutib turaman. Apparat ekranidagi nosozlik (xatolik) rasmini yuborishingiz bilan darhol mas'ul mutaxassisimizga yetkazaman."
-            elif current_state in ["AWAITING_RECEIPT", "AWAITING_RECEIPT_INN"] or "kvitansiya" in recent_summary:
-                resp = "Xo'p, kutib turaman. To'lov kvitansiyasini (chek rasmi yoki PDF) yuborishingiz bilan mutaxassislarimiz to'lovingizni tekshirib berishadi."
-            else:
-                resp = action_plan.get("ai_reply") or "Xo'p, bemalol, kutib turaman. Ma'lumotingizni yuborishingiz bilan ko'rib beraman."
 
+            resp = "Bemalol, men kutib turaman."
             if session:
                 session.add_dialog_message("bot", resp, intent="WAITING_PROMISE")
                 session_mgr.save_sessions()
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
+            return True
             return True
 
         # 13.6. VIDEO GUIDES / DARSLIKLAR:
@@ -2958,7 +3196,7 @@ class MarsBotEngine:
             )
             return True
 
-        elif action == "SEND_DISABLE_MARKING_GUIDE" or intent == "GUIDE_DISABLE_MARKING":
+        elif action in ["SEND_DISABLE_MARKING_GUIDE", "GUIDE_MARKIROVKA"] or intent in ["GUIDE_DISABLE_MARKING", "GUIDE_MARKIROVKA"]:
             if session:
                 session_mgr.save_sessions()
             self.send_channel_video_by_id(
@@ -2971,19 +3209,47 @@ class MarsBotEngine:
 
         # 14. NOTIFY_TECHNICIAN_UNCLEAR / UNKNOWN: Noma'lum, maxsus yoki bot tushunmagan savollar
         elif action in ["NOTIFY_TECHNICIAN_UNCLEAR", "UNKNOWN"]:
-            self.notify_technician(
-                chat_id, message_id, session, first_name, username, user_id,
-                text=text, is_unclear_exception=True, prefix=prefix
+            # Faqat bizning sohamizga (kassa apparat, to'lov, chek va hk) tegishli bo'lsagina istisno tariqasida texnikka ulaymiz:
+            if self.is_domain_relevant(text, norm_text=norm_text):
+                self.notify_technician(
+                    chat_id, message_id, session, first_name, username, user_id,
+                    text=text, is_unclear_exception=True, prefix=prefix
+                )
+            else:
+                resp = (
+                    "Men faqat online nazorat kassa apparatlari (SmartOne / P3) va uning to'lovlari bo'yicha yordam bera olaman.\n\n"
+                    "Iltimos, kassa apparatingiz, to'lovlaringiz yoki chek bo'yicha savolingiz bo'lsa yozing yoki apparat ekranidagi xatolikni rasmga olib yuboring."
+                )
+                self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
+            return True
+
+        elif action == "REPLY_OFF_TOPIC":
+            resp = action_plan.get("ai_reply") or (
+                "Men faqat online nazorat kassa apparatlari (SmartOne / P3) va uning to'lovlari bo'yicha yordam bera olaman.\n\n"
+                "Iltimos, kassa apparatingiz, to'lovlaringiz yoki chek bo'yicha savolingiz bo'lsa yozing yoki apparat ekranidagi xatolikni rasmga olib yuboring."
             )
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return True
 
         # 15. REPLY_GREETING / REPLY_GENERAL: Tayyor AI javobi bo'lsa
-        elif action in ["REPLY_GREETING", "REPLY_GENERAL"] or action_plan.get("ai_reply"):
+        elif action == "REPLY_GREETING":
+            if session:
+                session.unclear_count = 0
+                session_mgr.save_sessions()
+            resp = (
+                f"Assalomu alaykum! Men *{config.COMPANY_NAME}* ning kassa apparatlariga (SmartOne / P3) texnik xizmat ko'rsatuvchi rasmiy botiman.\n\n"
+                f"Vazifam — kassa apparatingiz ishlashini, oylik abonent va yillik fiskal modul to'lovlarini tekshirish hamda to'lov rekvizitlarini taqdim etish.\n\n"
+                f"Sizga qanday yordam kerak?"
+            )
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
+            return True
+
+        elif action == "REPLY_GENERAL" or action_plan.get("ai_reply"):
             reply_text = action_plan.get("ai_reply")
             if reply_text:
                 if session:
                     session_mgr.save_sessions()
-                self.bot.send_message(chat_id, reply_text, reply_to_message_id=reply_to_id)
+                self.bot.send_message(chat_id, reply_text, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
                 return True
 
         return False
@@ -3020,12 +3286,18 @@ class MarsBotEngine:
                     print(f"[KANAL] ❌ Faylni yuklab olishda xatolik yuz berdi: {file_name}")
 
         # 2. Yangi Video yoki animatsiya (Qo'llanmalar va darsliklar)
-        if "video" in post or "animation" in post:
+        # Faqat rasmiy qo'llanmalar kanali (@POS_Terminal_UzSmart_Bank) dan bo'lsa qabul qilinadi
+        is_materials_channel = (
+            chat_id == config.MATERIALS_CHANNEL_ID or 
+            post.get("chat", {}).get("username") == "POS_Terminal_UzSmart_Bank"
+        )
+
+        if is_materials_channel and ("video" in post or "animation" in post):
             media_obj = post.get("video") or post.get("animation")
             file_id = media_obj.get("file_id")
             caption = (post.get("caption", "") or "").strip()
             c_low = caption.lower()
-            cache["channel_id"] = chat_id
+            cache["channel_id"] = config.MATERIALS_CHANNEL_ID
             mid = post["message_id"]
 
             if any(k in c_low for k in ["kvitansiya", "kvitansa", "tasdiqlangandan", "yuklab olish", "yuklash"]) or mid == 151:
@@ -3052,22 +3324,29 @@ class MarsBotEngine:
             save_media_cache(cache)
 
         # 3. Yangi Rasm yoki Matn (Click rekvizit rasmi / matni)
-        if "photo" in post or "text" in post:
+        # Faqat rasmiy qo'llanmalar kanali (@POS_Terminal_UzSmart_Bank) dan bo'lsa va rekvizitga oid bo'lsa qabul qilinadi
+        if is_materials_channel and ("photo" in post or "text" in post):
             caption = (post.get("caption", "") or post.get("text", "")).strip()
             c_low = caption.lower()
-            cache["channel_id"] = chat_id
+            cache["channel_id"] = config.MATERIALS_CHANNEL_ID
             mid = post["message_id"]
             if any(k in c_low for k in ["inn", "jshshir", "chek"]):
                 cache["inn_jshshir_msg_id"] = mid
-            else:
+                save_media_cache(cache)
+                print(f"[KANAL] 🖼 Post ID #{mid} INN/JSHSHIR namunasi sifatida saqlandi!")
+            elif any(k in c_low for k in ["abanet", "abonent", "oylik", "20208000800208044003", "mars elektron", "clik", "click"]) or mid == 85:
                 cache["oylik_rekvizit_msg_id"] = mid
                 if "photo" in post:
                     photo_arr = post.get("photo", [])
                     if photo_arr:
                         cache["oylik_photo_file_id"] = photo_arr[-1]["file_id"]
                 cache["oylik_photo_caption"] = caption or config.REKVIZIT_OYLIK
-            save_media_cache(cache)
-            print(f"[KANAL] 🖼 Post ID #{mid} rekvizit/ma'lumot sifatida saqlandi!")
+                save_media_cache(cache)
+                print(f"[KANAL] 🖼 Post ID #{mid} oylik rekvizit sifatida saqlandi!")
+            elif any(k in c_low for k in ["yillik", "fiskal modul", "yangi texnologiyalar", "20210000100431200010"]) or mid == 34:
+                cache["yillik_rekvizit_msg_id"] = mid
+                save_media_cache(cache)
+                print(f"[KANAL] 🖼 Post ID #{mid} yillik rekvizit sifatida saqlandi!")
 
     def handle_callback_query(self, callback_query):
         """Inline tugmalar bosilganda qayta ishlash"""
@@ -3121,14 +3400,16 @@ class MarsBotEngine:
             self.bot.answer_callback_query(cq_id, "✅ Murojaat sizga biriktirildi!\n'💬 Fikr bildirish' tugmasini bosib mijozga javob yozing.", show_alert=True)
 
             # Mijozga xabar berish
-            try:
-                self.bot.send_message(
-                    target_uid,
-                    "👨‍💻 *Murojaatingizni mas'ul texnik mutaxassisimiz qabul qildi.*\n\n"
-                    "Mutaxassisimiz tez orada sizga javob yozadi, iltimos kuting!"
-                )
-            except Exception:
-                pass
+            if not ticket.get("accept_notified"):
+                ticket["accept_notified"] = True
+                try:
+                    self.bot.send_message(
+                        target_uid,
+                        "👨‍💻 *Murojaatingizni mas'ul texnik mutaxassisimiz qabul qildi, tez orada javob yozadi!*"
+                    )
+                except Exception:
+                    pass
+                ticket_service.save_tickets()
 
             # Muhokama guruhiga bildirishnoma
             disc_id = ticket.get("group_discussion_id")
@@ -3392,12 +3673,12 @@ class MarsBotEngine:
         is_history_req = (session.state == "AWAITING_INN_HISTORY" or (self.is_payment_history_query(norm_text, session) and not norm_text.strip().isdigit()))
         
         is_different_inn = bool(session.inn and str(session.inn).strip() != str(found_inn).strip())
-        is_pending_first_photo = bool(session.state == "AWAITING_INN" and session.inn is None and getattr(session, "last_photo_file_id", None))
 
-        # Agar mijoz texnik bilan bog'lanmagan bo'lsa: yangi INN/JSHSHIR yuborilganda eski suhbat, rasm va xotira butunlay unutiladi!
-        # Agar texnik bilan bog'langan bo'lsa: murojaat va tiket aslo bekor qilinmaydi!
+        # Faqat yangi / boshqa INN/JSHSHIR yuborilgandagina avvalgi rasm va xotira tozalanadi!
+        # Agar yangi INN bo'lmasa (bir xil INN yoki rasm yuborilgandan keyingi birinchi INN):
+        # 8 soatlik xotiradagi rasm (last_photo_file_id) va FM ma'lumotlari aslo unutilmaydi!
         if not is_connected_to_tech:
-            if is_different_inn or not is_pending_first_photo:
+            if is_different_inn:
                 saved_photo_id = None
                 saved_photo_cap = None
                 saved_photo_txt = None
@@ -3415,24 +3696,22 @@ class MarsBotEngine:
                 session.ikpu_video_sent = False
                 session.ikpu_exception_active = False
                 session.pending_tech_connect = False
+                session.reset_for_new_target(preserve_photo=False, preserve_fm=False, preserve_inn=False)
+                ticket_service.user_tickets.pop(str(user_id), None)
+                ticket_service.save_tickets()
             else:
                 saved_photo_id = getattr(session, "last_photo_file_id", None)
                 saved_photo_cap = getattr(session, "last_photo_caption", None)
                 saved_photo_txt = getattr(session, "last_photo_text", None)
                 saved_msg_id = getattr(session, "last_msg_id", None)
-                preserve_photo = True
-                preserve_fm = bool(session.state == "AWAITING_INN" or session.fm_holat is not None or getattr(session, "offline_limit_error_active", False))
-
-            # Faqat texnik bilan bog'lanmagan holatda suhbat tarixi yangilanadi va eski yopiq tiket tozalanadi
-            session.reset_for_new_target(preserve_photo=preserve_photo, preserve_fm=preserve_fm)
-            ticket_service.user_tickets.pop(str(user_id), None)
-            ticket_service.save_tickets()
-
-            if preserve_photo and saved_photo_id:
-                session.last_photo_file_id = saved_photo_id
-                session.last_photo_caption = saved_photo_cap
-                session.last_photo_text = saved_photo_txt
-                session.last_msg_id = saved_msg_id
+                preserve_photo = bool(saved_photo_id)
+                preserve_fm = bool(session.fm_number or session.fm_holat is not None or getattr(session, "offline_limit_error_active", False))
+                session.reset_for_new_target(preserve_photo=preserve_photo, preserve_fm=preserve_fm, preserve_inn=True)
+                if saved_photo_id:
+                    session.last_photo_file_id = saved_photo_id
+                    session.last_photo_caption = saved_photo_cap
+                    session.last_photo_text = saved_photo_txt
+                    session.last_msg_id = saved_msg_id
 
         if self.is_offline_limit_error(text) or self.is_offline_limit_error(norm_text):
             session.offline_limit_error_active = True
@@ -3632,7 +3911,7 @@ class MarsBotEngine:
                 f"⚠️ Ushbu INN yoki JSHSHIR bo'yicha hisob-kitob jadvalidan ma'lumot topilmadi.\n"
                 f"Iltimos, raqamni to'g'ri kiritganingizni chekdagi *STIR* bo'limidan tekshirib, qaytadan yuboring."
             )
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return
 
     def process_fm_check(self, chat_id, message_id, reply_to_id, session, first_name, username, user_id, text, norm_text, found_fm):
@@ -3662,9 +3941,19 @@ class MarsBotEngine:
             self.send_yearly_payment_media(chat_id, reply_to_id=reply_to_id)
         elif res.get("status") == "toza":
             self.bot.send_message(chat_id, res["text"], reply_to_message_id=reply_to_id)
+
+            # Agar oylik holat hali ma'lum bo'lmasa, lekin session.inn mavjud bo'lsa, bazadan oylik holatni tekshirib olamiz!
+            if session.inn and session.oylik_holat is None:
+                info_check = excel_service.get_client_info(session.inn)
+                if info_check:
+                    session.oylik_holat = info_check.get("holat")
+                    session.oylik_qarz = info_check.get("qoldiq")
+                    session_mgr.save_sessions()
+
             if session.oylik_holat == "toza":
                 if getattr(session, "last_photo_file_id", None):
                     self.notify_technician(chat_id, message_id, session, first_name, username, user_id, text="Aparat nosozligi rasmi yuborilgan (Ikkala to'lov toza)")
+                    return
                 elif getattr(session, "offline_limit_error_active", False):
                     resp_photo = (
                         f"✅ *Kassa aparatingizning oylik va yillik to'lovlarida qarzdorlik yo'q (ikkalasi ham toza).*\n\n"
@@ -3672,6 +3961,15 @@ class MarsBotEngine:
                         f"Iltimos, aparat ekranidagi xatolikni (soat va interneti ko'ringan holda) **rasmga olib yuboring** — darhol texnikka ulaymiz."
                     )
                     self.bot.send_message(chat_id, resp_photo, reply_to_message_id=reply_to_id)
+                    return
+            elif session.oylik_holat == "qarzdor":
+                resp_qarzdor = (
+                    f"⚠️ *Yillik to'lov toza, ammo tashkilotingizda oylik abonent to'lovidan qarzdorlik mavjud.*\n\n"
+                    f"Aparatingiz to'liq ishlashi va texnik xizmat ko'rsatishimiz uchun oylik abonent to'lovini amalga oshirishingiz lozim."
+                )
+                self.bot.send_message(chat_id, resp_qarzdor, reply_to_message_id=reply_to_id)
+                self.send_monthly_payment_media(chat_id, reply_to_id=reply_to_id)
+                return
             else:
                 if getattr(session, "last_photo_file_id", None) or getattr(session, "offline_limit_error_active", False):
                     resp_inn = (
@@ -3682,6 +3980,7 @@ class MarsBotEngine:
                     session.state = "AWAITING_INN"
                     session_mgr.save_sessions()
                     self.bot.send_message(chat_id, resp_inn, reply_to_message_id=reply_to_id)
+                    return
         else:
             self.bot.send_message(chat_id, res["text"], reply_to_message_id=reply_to_id)
         return
@@ -3699,6 +3998,10 @@ class MarsBotEngine:
 
         # Guruhda yoki shaxsiy chatda bo'lsa ham javobni aynan o'sha xabarga reply qilamiz
         reply_to_id = message_id
+
+        # Shaxsiy chatda 'Открыть' (web_app) tugmasi chiqmasligi uchun menyuni tekislash
+        if chat_type == "private":
+            self.ensure_clean_menu_button(chat_id=chat_id)
 
         # 0. GIF animatsiya yoki .APK fayl yuborilsa darhol guruhdan yoki chatdan o'chirish
         is_gif = ("animation" in message)
@@ -3867,14 +4170,17 @@ class MarsBotEngine:
                     )
 
                     # Mijozga muloyim xabarnoma (tegishli chat yoki guruhga)
-                    try:
-                        self.bot.send_message(
-                            target_chat_id,
-                            "👨‍💻 *Murojaatingizni mas'ul texnik mutaxassisimiz qabul qildi, tez orada javob yozadi!*",
-                            reply_to_message_id=target_reply_id
-                        )
-                    except Exception:
-                        pass
+                    if not ticket.get("accept_notified"):
+                        ticket["accept_notified"] = True
+                        try:
+                            self.bot.send_message(
+                                target_chat_id,
+                                "👨‍💻 *Murojaatingizni mas'ul texnik mutaxassisimiz qabul qildi, tez orada javob yozadi!*",
+                                reply_to_message_id=target_reply_id
+                            )
+                        except Exception:
+                            pass
+                    ticket_service.save_tickets()
                     return
 
                 # 2. Oddiy xabar yozilganda:
@@ -3892,6 +4198,7 @@ class MarsBotEngine:
                         "time": time.time()
                     }
                     ticket["claimed_by"] = tech_info
+                    ticket["accept_notified"] = True
                     ticket_service.add_technician_to_ticket(ticket, user_id, tech_name, tech_username)
                     chan_id = config.TECHNICIAN_CHANNEL_ID
                     chan_msg_id = ticket.get("channel_message_id")
@@ -3899,15 +4206,7 @@ class MarsBotEngine:
                         updated_text = ticket_service.format_channel_card(ticket)
                         is_photo = ticket.get("is_photo", False)
                         self.bot.edit_ticket_card(chan_id, chan_msg_id, updated_text, is_photo=is_photo)
-
-                    try:
-                        self.bot.send_message(
-                            target_chat_id,
-                            "👨‍💻 *Murojaatingizni mas'ul texnik mutaxassisimiz qabul qildi, tez orada javob yozadi!*",
-                            reply_to_message_id=target_reply_id
-                        )
-                    except Exception:
-                        pass
+                    ticket_service.save_tickets()
                     claimed_by = ticket["claimed_by"]
 
                 # Agar murojaatni boshqa texnik qabul qilgan bo'lsa va bu texnik hali ruxsat olmagan bo'lsa:
@@ -3920,8 +4219,8 @@ class MarsBotEngine:
                     )
                     return
 
-                # 2.1 Murojaatni yopish (/yakun, yakun, /tugatish, tugatish, /yopish, yopish, /tamom, tamom, /done)
-                if base_cmd in ["/yakun", "yakun", "/tugatish", "tugatish", "/yopish", "yopish", "/tamom", "tamom", "/done"]:
+                # 2.1 Murojaatni yopish («-» yoki /yakun)
+                if base_cmd in ["-", "/yakun", "yakun", "/tugatish", "tugatish", "/yopish", "yopish", "/tamom", "tamom", "/done"]:
                     try:
                         self.bot.delete_message(chat_id, message_id)
                     except Exception:
@@ -4059,7 +4358,7 @@ class MarsBotEngine:
                         tech_text = message["text"].strip()
                         norm_tech = tech_text.lower().strip()
                         base_cmd = norm_tech.split("@")[0].strip()
-                        if base_cmd in ["/yakun", "yakun", "/tugatish", "tugatish", "/yopish", "yopish", "/tamom", "tamom", "/done"]:
+                        if base_cmd in ["-", "/yakun", "yakun", "/tugatish", "tugatish", "/yopish", "yopish", "/tamom", "tamom", "/done"]:
                             # Texnikka yuborilgan mijoz ma'lumotini tahrirlab, tagidan 'Tugatilgan' deb yozib qo'yish
                             self.mark_ticket_finished(ticket, tech_name, tech_username, status_text="Tugatilgan (Suhbat yakunlandi)")
                             ticket_service.close_ticket(c_uid)
@@ -4095,7 +4394,13 @@ class MarsBotEngine:
                                 self.bot.send_message(chat_id, "✅ *To'lov kvitansiyasi tasdiqlandi.* Mijozga apparat faollashtirilgani haqida xabar yuborildi va suhbat yakunlandi.", reply_to_message_id=reply_to_msg.get("message_id"))
                                 return
                             else:
-                                self.bot.send_message(target_chat_id, "👨‍💻 *Murojaatingizni mas'ul texnik mutaxassisimiz qabul qildi, tez orada javob yozadi!*", reply_to_message_id=target_msg_id)
+                                if not ticket.get("accept_notified"):
+                                    ticket["accept_notified"] = True
+                                    try:
+                                        self.bot.send_message(target_chat_id, "👨‍💻 *Murojaatingizni mas'ul texnik mutaxassisimiz qabul qildi, tez orada javob yozadi!*", reply_to_message_id=target_msg_id)
+                                    except Exception:
+                                        pass
+                                    ticket_service.save_tickets()
                                 self.bot.send_message(chat_id, "👨‍💻 *Murojaat qabul qilindi.* Endi mijoz bilan shu yerda muloqot qilishingiz mumkin.", reply_to_message_id=reply_to_msg.get("message_id"))
                                 return
 
@@ -4187,20 +4492,75 @@ class MarsBotEngine:
                             self.bot.send_message(chat_id, f"❌ Xatolik: Video bormadi ({res.get('error')}).", reply_to_message_id=reply_to_id)
                         return
 
-            # 1.5. Texnik to'g'ridan-to'g'ri /yakun yoki /yakun <ID> deb yozgan bo'lsa:
+            # 1.4. Texnik to'g'ridan-to'g'ri '+' yuborgan bo'lsa (Murojaatni qabul qilish):
             raw_admin_text = (message.get("text") or "").strip()
             clean_first = raw_admin_text.lower().split("@")[0].strip()
-            m_yakun_direct = re.match(r"^(?:/yakun|yakun|/tugatish|tugatish|/yopish|yopish)\s+(\d{8,14})$", raw_admin_text, re.IGNORECASE)
+
+            if clean_first == "+" or (clean_first.startswith("+") and len(clean_first) <= 3 and not clean_first.startswith("+998")):
+                pending_tickets = [t for t in ticket_service.user_tickets.values() if t.get("status") != "closed"]
+                if len(pending_tickets) == 1:
+                    ticket_to_claim = pending_tickets[0]
+                    target_chat_id = ticket_to_claim["chat_id"]
+                    target_msg_id = ticket_to_claim.get("message_id")
+                    c_uid = ticket_to_claim.get("user_id")
+                    tech_name = from_user.get("first_name", "Texnik")
+                    tech_username = from_user.get("username", "")
+
+                    ticket_to_claim["claimed_by"] = {"user_id": user_id, "name": tech_name, "username": tech_username, "time": time.time()}
+                    ticket_to_claim["claimed_in"] = "chat"
+                    ticket_to_claim["claimed_chat_id"] = chat_id
+                    ticket_service.add_technician_to_ticket(ticket_to_claim, user_id, tech_name, tech_username)
+                    self.cross_delete_other(ticket_to_claim, accepted_source="chat")
+
+                    # Kanaldagi asosiy postni tahrirlash (Kim qabul qilgani va holati yangilanadi)
+                    chan_id = config.TECHNICIAN_CHANNEL_ID
+                    chan_msg_id = ticket_to_claim.get("channel_message_id")
+                    if chan_id and chan_msg_id:
+                        updated_text = ticket_service.format_channel_card(ticket_to_claim)
+                        is_photo = ticket_to_claim.get("is_photo", False)
+                        self.bot.edit_ticket_card(chan_id, chan_msg_id, updated_text, is_photo=is_photo)
+
+                    if ticket_to_claim.get("type") == "kvitansiya" or ticket_to_claim.get("is_receipt"):
+                        client_msg = "✅ *To'lov kvitansiyangiz qabul qilindi va apparatingiz faollashtirildi. Apparatingizni ishlatib ko'rishingiz mumkin!*"
+                        self.bot.send_message(target_chat_id, client_msg, reply_to_message_id=target_msg_id)
+                        self.mark_ticket_finished(ticket_to_claim, tech_name, tech_username, status_text="To'lov tasdiqlandi (Faollashtirildi va tugatilgan)")
+                        ticket_service.close_ticket(c_uid)
+                        if c_uid:
+                            cs = session_mgr.get_session(c_uid)
+                            if cs and cs.state == "ADMIN_BOGLANISH":
+                                cs.state = "NORMAL"
+                                session_mgr.save_sessions()
+                        self.bot.send_message(chat_id, "✅ *To'lov kvitansiyasi tasdiqlandi.* Mijozga apparat faollashtirilgani haqida xabar yuborildi va suhbat yakunlandi.", reply_to_message_id=reply_to_id)
+                        return
+                    else:
+                        if not ticket_to_claim.get("accept_notified"):
+                            ticket_to_claim["accept_notified"] = True
+                            try:
+                                self.bot.send_message(target_chat_id, "👨‍💻 *Murojaatingizni mas'ul texnik mutaxassisimiz qabul qildi, tez orada javob yozadi!*", reply_to_message_id=target_msg_id)
+                            except Exception:
+                                pass
+                            ticket_service.save_tickets()
+                        self.bot.send_message(chat_id, f"👨‍💻 *Murojaat qabul qilindi* (Mijoz: {ticket_to_claim.get('first_name', 'Mijoz')}, ID: `{c_uid}`).\nEndi xabar yozishingiz mumkin. Suhbatni yakunlash uchun shunchaki «-» yuboring.", reply_to_message_id=reply_to_id)
+                        return
+                elif len(pending_tickets) > 1:
+                    self.bot.send_message(chat_id, "⚠️ Bir nechta faol murojaat mavjud. Qaysi murojaatni qabul qilmoqchi bo'lsangiz, o'sha xabarga «Reply» qilib «+» yuboring.", reply_to_message_id=reply_to_id)
+                    return
+                else:
+                    self.bot.send_message(chat_id, "ℹ️ Hozirda yangi kutilayotgan murojaat mavjud emas.", reply_to_message_id=reply_to_id)
+                    return
+
+            # 1.5. Texnik to'g'ridan-to'g'ri '-' yoki /yakun deb yozgan bo'lsa (Murojaatni yakunlash):
+            m_yakun_direct = re.match(r"^(?:-|/yakun|yakun|/tugatish|tugatish|/yopish|yopish)\s+(\d{8,14})$", raw_admin_text, re.IGNORECASE)
 
             ticket_to_end = None
             if m_yakun_direct:
                 ticket_to_end = ticket_service.find_ticket_by_user_id(m_yakun_direct.group(1))
-            elif clean_first in ["/yakun", "yakun", "/tugatish", "tugatish", "/yopish", "yopish", "/tamom", "tamom", "/done"]:
+            elif clean_first in ["-", "/yakun", "yakun", "/tugatish", "tugatish", "/yopish", "yopish", "/tamom", "tamom", "/done"]:
                 active_list = [t for t in ticket_service.user_tickets.values() if t.get("status") != "closed"]
                 if len(active_list) == 1:
                     ticket_to_end = active_list[0]
                 elif len(active_list) > 1:
-                    self.bot.send_message(chat_id, "⚠️ Bir nechta faol murojaat mavjud. Qaysi mijoz bilan suhbatni tugatmoqchi bo'lsangiz, o'sha xabarga «Reply» qilib /yakun deb yozing yoki «/yakun <ID>» yuboring.", reply_to_message_id=reply_to_id)
+                    self.bot.send_message(chat_id, "⚠️ Bir nechta faol murojaat mavjud. Qaysi mijoz bilan suhbatni tugatmoqchi bo'lsangiz, o'sha xabarga «Reply» qilib «-» deb yozing yoki «- <ID>» yuboring.", reply_to_message_id=reply_to_id)
                     return
                 else:
                     self.bot.send_message(chat_id, "ℹ️ Hozirda faol murojaat mavjud emas.", reply_to_message_id=reply_to_id)
@@ -4237,7 +4597,7 @@ class MarsBotEngine:
                 target_msg_id = ticket.get("message_id") if ticket else None
                 client_name = ticket.get("first_name", target_user_id) if ticket else target_user_id
 
-                if tech_text.lower() in ["/yakun", "yakun", "/tugatish", "tugatish", "/yopish", "yopish", "/tamom", "tamom", "/done"]:
+                if tech_text.lower() in ["-", "/yakun", "yakun", "/tugatish", "tugatish", "/yopish", "yopish", "/tamom", "tamom", "/done"]:
                     t_tech_name = from_user.get("first_name", "Texnik")
                     t_tech_uname = from_user.get("username", "")
                     if ticket:
@@ -4339,6 +4699,7 @@ class MarsBotEngine:
         # Mijoz nima yuborsa (matn, rasm, ovozli xabar, video, dumaloq video, hujjat, stiker)
         # o'zgarishsiz to'g'ridan-to'g'ri texniklar muhokama (Fikr bildirish) guruhiga yetkaziladi.
         session = session_mgr.get_session(user_id, chat_id=chat_id, first_name=first_name, username=username)
+        self.bot.set_active_session(session)
         ticket = ticket_service.find_ticket_by_user_id(user_id)
         is_connected_to_tech = bool((session and session.state == "ADMIN_BOGLANISH") or ticket)
 
@@ -4373,6 +4734,8 @@ class MarsBotEngine:
                             caption=cap,
                             reply_to_message_id=disc_id
                         )
+                    if is_claimed:
+                        self.bot.send_message(chat_id, "👨‍💻 *Xabaringiz texnik mutaxassisimizga yetkazildi.*", reply_to_message_id=reply_to_id)
                 return
 
             # 3. Ovozli xabar (Voice / Audio) yuborilganda:
@@ -4395,6 +4758,8 @@ class MarsBotEngine:
                     if not res.get("ok") and disc_id:
                         payload.pop("reply_to_message_id", None)
                         self.bot.api_request("sendVoice", payload)
+                if is_claimed:
+                    self.bot.send_message(chat_id, "👨‍💻 *Xabaringiz texnik mutaxassisimizga yetkazildi.*", reply_to_message_id=reply_to_id)
                 return
 
             # 4. Dumaloq video (Video note) yuborilganda:
@@ -4415,6 +4780,8 @@ class MarsBotEngine:
                     if not res.get("ok") and disc_id:
                         payload.pop("reply_to_message_id", None)
                         self.bot.api_request("sendVideoNote", payload)
+                if is_claimed:
+                    self.bot.send_message(chat_id, "👨‍💻 *Xabaringiz texnik mutaxassisimizga yetkazildi.*", reply_to_message_id=reply_to_id)
                 return
 
             # 5. Video yoki animatsiya (GIF) yuborilganda:
@@ -4433,6 +4800,8 @@ class MarsBotEngine:
                         caption=cap,
                         reply_to_message_id=disc_id
                     )
+                if is_claimed:
+                    self.bot.send_message(chat_id, "👨‍💻 *Xabaringiz texnik mutaxassisimizga yetkazildi.*", reply_to_message_id=reply_to_id)
                 return
 
             # 6. Hujjat / Fayl (PDF, ZIP, rasm fayl va boshqalar) yuborilganda:
@@ -4453,6 +4822,8 @@ class MarsBotEngine:
                         caption=cap,
                         reply_to_message_id=disc_id
                     )
+                if is_claimed:
+                    self.bot.send_message(chat_id, "👨‍💻 *Xabaringiz texnik mutaxassisimizga yetkazildi.*", reply_to_message_id=reply_to_id)
                 return
 
             # 7. Stiker yuborilganda:
@@ -4493,6 +4864,8 @@ class MarsBotEngine:
                         )
                     except Exception as disc_err:
                         print(f"[BRIDGE_TEXT] Xatolik: {disc_err}")
+                if is_claimed:
+                    self.bot.send_message(chat_id, "👨‍💻 *Xabaringiz texnik mutaxassisimizga yetkazildi.*", reply_to_message_id=reply_to_id)
                 return
 
 
@@ -4831,7 +5204,7 @@ class MarsBotEngine:
                 f"🏢 **Qashqadaryo viloyati, Shahrisabz shahar, Sheroziy ko'chasi 1-uy**.\n\n"
                 f"Kassa apparatingizni tekshirish uchun esa tashkilotingizning 9 xonali STIR (INN) raqamini yuboring."
             )
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return
 
         # Kontakt (telefon raqam) yuborilgan bo'lsa
@@ -4840,11 +5213,12 @@ class MarsBotEngine:
                 f"📞 Kontakt ma'lumotingiz qabul qilindi.\n\n"
                 f"Kassa apparatingiz bo'yicha yordam berishimiz uchun tashkilotingizning 9 xonali STIR (INN) raqamini yoki apparat ekranidagi xatolik rasmini yuboring."
             )
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return
 
         # 8 soatlik sessiyani olish
         session = session_mgr.get_session(user_id, chat_id=chat_id, first_name=first_name, username=username)
+        self.bot.set_active_session(session)
 
         # Agar mijoz rasm yuborgan bo'lsa (Kvitansiya yoki Kassa xatoligi ekrani)
         has_new_photo = False
@@ -5072,7 +5446,11 @@ class MarsBotEngine:
             ai_result = ai_service.analyze_message(text, session=session)
             ai_intent = ai_result.get("intent") if ai_result else None
             if ai_result:
-                print(f"[AI_RESULT] Niyat: {ai_intent}")
+                norm_req = ai_result.get("normalized_request")
+                if norm_req:
+                    print(f"[AI_RESULT] Niyat: {ai_intent} | Mazmun: {norm_req}")
+                else:
+                    print(f"[AI_RESULT] Niyat: {ai_intent}")
 
         # 1. Agar rasm yuborilgan bo'lsa (Botning o'zi tahlil qiladi):
         if has_new_photo:
@@ -5120,13 +5498,25 @@ class MarsBotEngine:
                     self.send_ikpu_solution_media(chat_id, reply_to_id=reply_to_id)
                     return
 
-            # 0.1. Soat / vaqt muammosi tekshiruvi (caption yoki OCR):
-            is_clock_photo = (caption_text and self.is_clock_problem_query(self.normalize_text(caption_text), caption_text)) or self.is_clock_problem_query(self.normalize_text(photo_ocr), photo_ocr)
+            # 0.1. Soat / vaqt muammosi tekshiruvi (caption yoki OCR, jumladan 36888 / ERROR_RECEIPT_TIME_PAST):
+            is_time_past = self.is_time_past_error(photo_ocr) or self.is_time_past_error(caption_text)
+            is_clock_photo = is_time_past or (caption_text and self.is_clock_problem_query(self.normalize_text(caption_text), caption_text)) or self.is_clock_problem_query(self.normalize_text(photo_ocr), photo_ocr)
             if is_clock_photo:
                 session.clock_video_sent = True
                 session_mgr.save_sessions()
-                self.send_clock_solution_media(chat_id, reply_to_id=reply_to_id)
+                self.send_clock_solution_media(chat_id, reply_to_id=reply_to_id, is_time_past_error=is_time_past)
                 return
+
+            # 0.15. Quvvat / yonmayotgani muammosi (caption orqali) -> INN so'ramasdan yo'riqnoma berish:
+            if caption_text:
+                cap_sem = ai_service.detect_semantic_intent(caption_text, session=session)
+                if cap_sem and cap_sem.get("intent") == "POS_POWER_ISSUE":
+                    self.execute_ai_action_plan(
+                        {"intent": "POS_POWER_ISSUE", "next_action": "HANDLE_POS_POWER_ISSUE"},
+                        session, chat_id, message_id, reply_to_id,
+                        user_id, first_name, username, caption_text, self.normalize_text(caption_text), message
+                    )
+                    return
 
             # 0.2. 406 yoki Day Limit (oflayn rejim / 36889) xatoligi tekshiruvi (Yillik to'lovni tekshirish talabi):
             is_offline_limit_photo = self.is_offline_limit_error(photo_ocr) or self.is_offline_limit_error(caption_text)
@@ -5245,12 +5635,11 @@ class MarsBotEngine:
 
             session.unclear_count = 0
             session_mgr.save_sessions()
-            if not (active_ticket_live or ticket) or not (ticket.get("claimed_by") if ticket else (active_ticket_live.get("claimed_by") if active_ticket_live else False)):
-                resp = (
-                    "👨‍💻 *Xabaringiz mas'ul texnik mutaxassislar guruhiga yetkazildi.*\n\n"
-                    "Iltimos, mutaxassisimiz javobini kutib turing — tez orada mutaxassisimiz sizga javob yozadi."
-                )
-                self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            cur_ticket = ticket or active_ticket_live
+            is_claimed_live = bool(cur_ticket and cur_ticket.get("claimed_by"))
+            if is_claimed_live:
+                resp = "👨‍💻 *Xabaringiz texnik mutaxassisimizga yetkazildi.*"
+                self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return
 
         # 0.95. Klaviaturadagi tayyor tugmalar bosilganda (Sun'iy intellektsiz, botning o'zi bevosita javob beradi)
@@ -5315,14 +5704,25 @@ class MarsBotEngine:
             if any(k in t_low or k in norm_text for k in ["mas'ul texnik bilan bog'lan", "masul texnik bilan bog'lan", "texnik bilan bog'lan"]):
                 if not getattr(session, "last_photo_file_id", None):
                     resp = "Agar aparatingiz baribir ishlamayotgan bo'lsa, aparat ekrani to'liq ko'ringan holda rasm olib tashlang men sizni masul texnik bilan bog'layman."
-                    self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+                    self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
                     return
                 self.notify_technician(chat_id, message_id, session, first_name, username, user_id, text)
                 return
 
+            # F) Soat va vaqtni to'g'rilash
+            if any(k in t_low or k in norm_text for k in [
+                "soat va vaqtni to'g'rilash", "soat va vaqtni togirlish", "soat va vaqtni to'g'irlash",
+                "soatni to'g'rilash", "soatni togirlish", "soatni to'g'irlash"
+            ]):
+                if session:
+                    session.clock_video_sent = True
+                    session_mgr.save_sessions()
+                self.send_clock_solution_media(chat_id, reply_to_id=reply_to_id, is_time_past_error=False)
+                return
+
         # 1. /start yoki /help buyruqlari
         if text.startswith("/start") or text.startswith("/help"):
-            session.reset_for_new_target()
+            session.unclear_count = 0
             session_mgr.save_sessions()
             resp = (
                 f"Assalomu alaykum, *{first_name}*!\n\n"
@@ -5336,7 +5736,7 @@ class MarsBotEngine:
                 f"• Mas'ul texnik xodim (admin) bilan bog'lanish\n\n"
                 f"Savolingiz yoki murojaatingizni yozib qoldirishingiz mumkin!"
             )
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return
 
         # 1.5. Suhbatni unutish / tozalash (FAQAT /salombot buyrug'i orqali)
@@ -5344,32 +5744,25 @@ class MarsBotEngine:
             self.execute_full_reset(user_id, chat_id, first_name, reply_to_id=reply_to_id)
             return
 
-        # 1.6. Kutish holatidagi mijozning "hozir tashlayman", "kutib turing", "1 minut", "xop" va h.k. murojaatlariga tirik mutaxassisdek javob berish
+        # 1.6. Kutish holatidagi mijozning "hoz tashlayman", "hozir tashlab yuboraman", "kutib turing" va h.k. murojaatlari
         if self.is_waiting_promise(norm_text, text=text, session=session) or ai_intent == "WAITING_PROMISE":
             current_state = getattr(session, "state", "NORMAL") if session else "NORMAL"
             recent_summary = session.get_dialog_summary(4).lower() if (session and hasattr(session, "get_dialog_summary")) else ""
             fm_holat = getattr(session, "fm_holat", None) if session else None
             oylik_holat = getattr(session, "oylik_holat", None) if session else None
 
-            if current_state == "AWAITING_INN" or (fm_holat == "toza" and oylik_holat != "toza") or "stir" in recent_summary or "inn" in recent_summary:
-                resp = "Xo'p, kutib turaman. STIR (INN) raqamingizni yuborishingiz bilan oylik abonent holatini tekshirib, texnik mutaxassisimizga ulayman."
-                if session:
+            if session:
+                if current_state == "AWAITING_INN" or (fm_holat == "toza" and oylik_holat != "toza") or "stir" in recent_summary or "inn" in recent_summary:
                     session.state = "AWAITING_INN"
-            elif current_state == "AWAITING_FM" or "fiskal modul" in recent_summary or "fm raqami" in recent_summary:
-                resp = "Xo'p, kutib turaman. Apparatingiz chiqargan chekdagi FM raqamini yuborishingiz bilan yillik fiskal modul to'lovini darhol tekshirib beraman."
-                if session:
+                elif current_state == "AWAITING_FM" or "fiskal modul" in recent_summary or "fm raqami" in recent_summary:
                     session.state = "AWAITING_FM"
-            elif current_state == "AWAITING_ERROR_PHOTO" or "rasm" in recent_summary:
-                resp = "Xo'p, bemalol, kutib turaman. Apparat ekranidagi nosozlik (xatolik) rasmini yuborishingiz bilan darhol mas'ul mutaxassisimizga yetkazaman."
-            elif current_state in ["AWAITING_RECEIPT", "AWAITING_RECEIPT_INN"] or "kvitansiya" in recent_summary:
-                resp = "Xo'p, kutib turaman. To'lov kvitansiyasini (chek rasmi yoki PDF) yuborishingiz bilan mutaxassislarimiz to'lovingizni tekshirib berishadi."
-            else:
-                resp = "Xo'p, bemalol, kutib turaman. Ma'lumotingizni yuborishingiz bilan ko'rib beraman."
 
+            resp = "Bemalol, men kutib turaman."
             if session:
                 session.add_dialog_message("bot", resp, intent="WAITING_PROMISE")
                 session_mgr.save_sessions()
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
+            return
             return
 
         # 1.65. FM yoki STIR chekning qayerida yozilganligini, qayerdan topishni so'rash
@@ -5530,7 +5923,7 @@ class MarsBotEngine:
                 f"• Tashkilotingizning **oylik abonent to'lovini** tekshirish uchun: 9 xonali **STIR (INN)** yoki 14 xonali **JSHSHIR** yuboring.\n"
                 f"• Apparatingizning **yillik to'lovini** tekshirish uchun: kassa chekidagi **FM raqami**ni yuboring."
             )
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return
 
         if ident_type == "POS_ID":
@@ -5539,7 +5932,7 @@ class MarsBotEngine:
                 f"• Tashkilotingizning **oylik abonent to'lovini** tekshirish uchun 9 xonali **STIR (INN)** yoki 14 xonali **JSHSHIR** yuboring.\n"
                 f"• Apparatingizning **yillik fiskal modul to'lovini** tekshirish uchun esa chekning pastki qismidagi **FM raqami**ni yuboring."
             )
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return
 
         # AI VA BOT INTEGRATSIYASI: Sun'iy intellekt harakatlar rejasini markaziy ijro etish
@@ -5577,12 +5970,13 @@ class MarsBotEngine:
                 self.notify_technician(chat_id, message_id, session, first_name, username, user_id, text, is_ikpu_exception=True)
                 return
 
-        # 1.10. Kassa apparati soati yoki vaqti noto'g'ri / soatni to'g'irlash so'rovi:
-        if self.is_clock_problem_query(norm_text, text) or ai_intent == "CLOCK_PROBLEM":
+        # 1.10. Kassa apparati soati yoki vaqti noto'g'ri / soatni to'g'irlash so'rovi (yoki 36888 / ERROR_RECEIPT_TIME_PAST xatoligi):
+        is_time_past_msg = self.is_time_past_error(text) or self.is_time_past_error(norm_text)
+        if is_time_past_msg or self.is_clock_problem_query(norm_text, text) or ai_intent == "CLOCK_PROBLEM":
             session.unclear_count = 0
             session.clock_video_sent = True
             session_mgr.save_sessions()
-            self.send_clock_solution_media(chat_id, reply_to_id=reply_to_id)
+            self.send_clock_solution_media(chat_id, reply_to_id=reply_to_id, is_time_past_error=is_time_past_msg)
             return
 
         # 1.11. Agar soat bo'yicha parol so'ralsa yoki "parol noto'g'ri" desa:
@@ -5596,7 +5990,7 @@ class MarsBotEngine:
                 f"2️⃣ `123498765`\n\n"
                 f"ℹ️ *Eslatma:* Agar ikkala parol ham to'g'ri kelmasa yoki boshqa xatolik bersa, bemalol xabar qoldiring — sizga texnik xodimimiz yordam beradi."
             )
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return
 
         # 1.12. 406 yoki Day Limit (oflayn rejim / 36889) xatoligi haqida matn yozilgan bo'lsa:
@@ -5668,7 +6062,7 @@ class MarsBotEngine:
                 f"Vazifam — kassa apparatingiz ishlashini, oylik abonent va yillik fiskal modul to'lovlarini tekshirish hamda to'lov rekvizitlarini taqdim etish.\n\n"
                 f"Sizga qanday yordam kerak?"
             )
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return
 
         # 2.5. Bot kimligi, vazifasi yoki nima qila olishi haqida so'ralganda
@@ -5676,7 +6070,7 @@ class MarsBotEngine:
             session.unclear_count = 0
             session_mgr.save_sessions()
             resp = self.get_duty_explanation_text(session)
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return
 
         # 3. Admin / Texnik bilan bog'lanish yoki "Baribir ishlamayapti" murojaatlari
@@ -5687,7 +6081,7 @@ class MarsBotEngine:
                 f"Ma'lumotlaringiz allaqachon mas'ul texnik mutaxassisimizga yetkazilgan. "
                 f"Mutaxassisimiz tez orada vaziyatni o'rganib chiqib sizga javob beradi yoki siz bilan bog'lanadi. Sabr qilishingizni so'raymiz!"
             )
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return
 
         if self.is_technician_request(norm_text) or self.is_still_not_working(norm_text, session) or ai_intent == "OPERATOR":
@@ -5722,7 +6116,7 @@ class MarsBotEngine:
             session.unclear_count = 0
             session_mgr.save_sessions()
             resp = self.get_duty_explanation_text(session)
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return
 
         # 3.8. Shunchaki "rekvizit" / "rekvizet" deb so'ralganda (oylik yoki yillik ekanligini so'rash)
@@ -5736,7 +6130,20 @@ class MarsBotEngine:
             )
             session.state = "AWAITING_REKVIZIT_CHOICE"
             session_mgr.save_sessions()
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
+            return
+
+        # 3.85. Kelgusi oylar (yanvar va h.k.) yoki oldindan to'lov qilib qo'yish so'rovi (ADVANCE_PAYMENT_INQUIRY)
+        if self.is_advance_payment_query(norm_text, text=text) or ai_intent == "ADVANCE_PAYMENT_INQUIRY":
+            session.unclear_count = 0
+            session.state = "NORMAL"
+            session.last_topic = "pay_monthly"
+            session_mgr.save_sessions()
+            resp = (
+                "Ha, bemalol! Klaviyaturangizdagi [💳 Oylik abonent to'lovi hisob raqami] tugmasini bosing "
+                "yoki menga «Oylik to'lov to'lash» deb yozing."
+            )
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return
 
         # 3.9. Mijoz to'lov amalga oshirganligini bildirsa (to'ladim, to'lov qildim, pul o'tkazdim va h.k.) -> Faqat to'lov kvitansiyasini so'rash
@@ -5747,7 +6154,7 @@ class MarsBotEngine:
             resp = (
                 f"🧾 *To'lovingizni hisobga olishimiz uchun, iltimos, to'lov kvitansiyasini (chek rasmi yoki PDF shaklida) yuboring.*"
             )
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return
 
         # 3.95. To'lov kvitansiyasini qanday yuklab olish/olish haqida so'ralsa (Post 151 darsligi)
@@ -5883,7 +6290,7 @@ class MarsBotEngine:
             session.state = "AWAITING_INN"
             session.last_intent = "check_monthly"
             session_mgr.save_sessions()
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return
 
         # 7.8. Yillik fiskal modul to'lovi qachongacha yetishi / qachon kelishi/tugashi so'rovi
@@ -5954,7 +6361,7 @@ class MarsBotEngine:
             )
             session.state = "AWAITING_INN"
             session_mgr.save_sessions()
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return
 
         # 9 & 10. Matn ichidagi STIR (INN) yoki FM raqamlari har qanday vaziyatda yuqorida birinchi navbatda avtomatik tekshirildi
@@ -5970,7 +6377,7 @@ class MarsBotEngine:
             resp = (
                 f"🧾 *To'lovingizni hisobga olishimiz uchun, iltimos, to'lov kvitansiyasini (chek rasmi yoki PDF shaklida) yuboring.*"
             )
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return
 
         if session.state == "AWAITING_RECEIPT_INN":
@@ -5979,17 +6386,23 @@ class MarsBotEngine:
             resp = (
                 f"🧾 To'lov kvitansiyangizni texnik mutaxassisimizga yetkazishimiz uchun tashkilotingizning 9 xonali *STIR (INN)* yoki 14 xonali *JSHSHIR* raqamini yuboring."
             )
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return
 
         if session.state == "AWAITING_INN":
             session.unclear_count = 0
             session_mgr.save_sessions()
+            if getattr(session, "last_intent", None) == "check_monthly":
+                intro_line = "Oylik abonent to'lovi holatini tekshirishim uchun tashkilotingizning 9 xonali STIR (INN) yoki 14 xonali JSHSHIR raqamini yuboring."
+            elif getattr(session, "last_topic", None) == "payment_history":
+                intro_line = "To'lovlar tarixini chiqarib berishim uchun tashkilotingizning 9 xonali STIR (INN) yoki 14 xonali JSHSHIR raqamini yuboring."
+            else:
+                intro_line = "Kassa apparatingiz holatini tekshirib berishim uchun tashkilotingizning 9 xonali STIR (INN) yoki 14 xonali JSHSHIR raqamini yuboring."
             resp = (
-                f"Kassa apparatingiz ishlamayotganining sababini aniqlab ko'rishim uchun tashkilotingizning 9 xonali STIR (INN) yoki 14 xonali JSHSHIR raqamini yuboring.\n\n"
+                f"{intro_line}\n\n"
                 f"ℹ️ *Ma'lumot uchun:* Tashkilotingiz INN yoki JSHSHIR raqami kassa aparatingiz chiqargan chekning pastki qismida *STIR* deb yozilgan bo'limda ko'rsatilgan bo'ladi."
             )
-            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id, reply_markup=self.get_main_keyboard())
             return
 
         if session.state == "AWAITING_FM":
@@ -6005,14 +6418,21 @@ class MarsBotEngine:
             self.bot.send_message(chat_id, ai_result["ai_reply"], reply_to_message_id=reply_to_id)
             return
 
-        # Bot vazifasiga kirmaydigan boshqa mavzudagi savollar va murojaatlar:
-        # Istisno tariqasida (bor ma'lumotlar bilan, yoki ma'lumotsiz ham) to'g'ridan-to'g'ri mas'ul mutaxassisga ulaymiz
+        # Bot vazifasiga kirmaydigan yoki tushunarsiz murojaatlar:
+        # Faqat bizning sohamizga (kassa apparat, to'lov, chek va hk) tegishli bo'lsagina istisno tariqasida texnikka ulaymiz:
         session.unclear_count = 0
         session_mgr.save_sessions()
-        self.notify_technician(
-            chat_id, message_id, session, first_name, username, user_id,
-            text=text, is_unclear_exception=True
-        )
+        if self.is_domain_relevant(text, norm_text=norm_text):
+            self.notify_technician(
+                chat_id, message_id, session, first_name, username, user_id,
+                text=text, is_unclear_exception=True
+            )
+        else:
+            resp = (
+                "Men faqat online nazorat kassa apparatlari (SmartOne / P3) va uning to'lovlari bo'yicha yordam bera olaman.\n\n"
+                "Iltimos, kassa apparatingiz, to'lovlaringiz yoki chek bo'yicha savolingiz bo'lsa yozing yoki apparat ekranidagi xatolikni rasmga olib yuboring."
+            )
+            self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
         return
 
     def run(self):
@@ -6028,6 +6448,8 @@ class MarsBotEngine:
         try:
             self.bot.api_request("deleteWebhook", {"drop_pending_updates": True})
             print("[POLLING] Telegram serveridagi eski xabarlar navbati tozalandi.")
+            self.ensure_clean_menu_button(force_commands=True)
+            self._last_menu_guard_ts = time.time()
         except Exception:
             pass
 
@@ -6049,6 +6471,19 @@ class MarsBotEngine:
                 # 8 soatdan oshgan eski sessiyalarni tozalash
                 session_mgr.clean_expired()
                 ticket_service.clean_expired()
+
+                # Har 5 daqiqada Telegram menyu tugmasini tekshirish ('Открыть' qaytib chiqmasligi uchun)
+                now_ts = time.time()
+                if now_ts - self._last_menu_guard_ts >= 300:
+                    self._last_menu_guard_ts = now_ts
+                    try:
+                        mb_res = self.bot.api_request("getChatMenuButton", {})
+                        mb_type = (mb_res.get("result") or {}).get("type") if mb_res.get("ok") else None
+                        if mb_type and mb_type != "commands":
+                            print(f"[MENU_GUARD] Menyu '{mb_type}' ga o'zgargan ekan — 'commands' ga qaytarildi.")
+                            self.ensure_clean_menu_button(force_commands=True)
+                    except Exception:
+                        pass
 
                 updates = self.bot.get_updates(offset=self.bot.offset, timeout=20)
                 if not updates.get("ok"):
@@ -6088,6 +6523,8 @@ class MarsBotEngine:
             self.handle_message(message)
         except Exception as msg_err:
             print(f"[ERROR] Xabarni ishlashda xatolik: {msg_err}")
+        finally:
+            self.bot.set_active_session(None)
 
     def _safe_handle_callback_query(self, callback_query):
         try:
@@ -6103,5 +6540,15 @@ class MarsBotEngine:
 
 
 if __name__ == "__main__":
+    import socket
+    import sys
+    try:
+        _instance_lock_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        _instance_lock_socket.bind(('127.0.0.1', 49153))
+        _instance_lock_socket.listen(1)
+    except socket.error:
+        print("[SINGLE_INSTANCE] ⚠️ bot.py allaqachon orqa fonda ishlab turibdi! Bir vaqtning o'zida ikkita bot ochilishi bloklandi.")
+        sys.exit(0)
+
     engine = MarsBotEngine()
     engine.run()

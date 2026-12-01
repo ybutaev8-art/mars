@@ -670,6 +670,10 @@ class ExcelService:
             summary_lines.append("📌 *Hozirgi qoldiq:* *0 so'm*")
             summary_lines.append("✅ *Eslatma:* Barcha to'lovlar to'liq to'langan, apparatingiz oylik abonent tomonlama faol holatda.")
 
+        summary_lines.append("")
+        summary_lines.append("────────────────────────────")
+        summary_lines.append("Agar biror oydagi qilgan to'lovingiz to'lov tarixida ko'rinmagan bo'lsa, aynan o'sha oyda to'lagan to'lovingizning to'lov kvitansiyasini (chek rasmi yoki PDF shaklida) bizga yuboring. Mutaxassislarimiz to'lovingizni tekshirib, darhol hisobga kiritib berishadi.")
+
         return header + "\n".join(lines) + "\n" + "\n".join(summary_lines)
 
     def find_by_fm(self, fm_number):

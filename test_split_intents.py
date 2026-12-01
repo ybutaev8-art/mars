@@ -1,5 +1,5 @@
-import os, sys, re
-sys.path.insert(0, r"C:\Users\YASHNARBEK\.gemini\antigravity\scratch\mars_pos_bot")
+﻿import os, sys, re
+sys.path.insert(0, r"C:\Users\YASHNARBEK\Documents\mars_pos_bot")
 from ai_service import ai_service
 
 def split_multi_queries(text):
@@ -21,3 +21,4 @@ for t in tests:
         res = ai_service.detect_semantic_intent(p)
         print(f"  Part {i}: '{p}' -> Intent: {res.get('intent') if res else None}")
     print()
+

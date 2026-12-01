@@ -270,9 +270,9 @@ class TicketService:
                 tech_names.append(f"{t_name}{u_str}")
             tech_str = ", ".join(tech_names)
             label = "Mas'ul mutaxassislar" if len(claimed_techs) > 1 else "Mas'ul mutaxassis"
-            return f"{base}\n\n━━━━━━━━━━━━━━━━━━━━\n👨‍💻 *{label}:* {tech_str}\n✅ *Holat:* Qabul qilindi"
+            return f"{base}\n\n━━━━━━━━━━━━━━━━━━━━\n👨‍💻 *{label}:* {tech_str}\n✅ *Holat:* Qabul qilindi\n💬 _Suhbatni yakunlash uchun «-» yuboring._"
         else:
-            return f"{base}\n\n━━━━━━━━━━━━━━━━━━━━\n⏳ *Holat:* Kutilmoqda (Qabul qilinmagan)\n💬 _Murojaatni qabul qilish uchun pastdagi «Fikr bildirish»ga kirib «+» yuboring._"
+            return f"{base}\n\n━━━━━━━━━━━━━━━━━━━━\n⏳ *Holat:* Kutilmoqda (Qabul qilinmagan)\n💬 _Murojaatni qabul qilish uchun «+», yakunlash uchun «-» yuboring._"
 
     def find_ticket_by_channel_msg_id(self, chan_msg_id):
         """Kanal xabari ID si bo'yicha tiketni topish"""

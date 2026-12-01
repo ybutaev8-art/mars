@@ -78,6 +78,6 @@ VIDEO_CLOCK_URL = "https://t.me/POS_Terminal_UzSmart_Bank/141"
 VIDEO_IKPU_URL = "https://t.me/POS_Terminal_UzSmart_Bank/138"
 
 # Sun'iy intellekt (Google Gemini AI) integratsiyasi
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "AQ.Ab8RN6JD8ZebojWkiSMDLE9qyxmjftSna03tFS744MoifNIj5g")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest")
 

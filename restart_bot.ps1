@@ -1,5 +1,5 @@
 $scriptDir = $PSScriptRoot
-if (-not $scriptDir) { $scriptDir = "$HOME\.gemini\antigravity\scratch\mars_pos_bot_latest" }
+if (-not $scriptDir) { $scriptDir = "$HOME\Documents\mars_pos_bot" }
 
 Write-Host "🔄 Bot qayta yuklanmoqda..." -ForegroundColor Cyan
 & (Join-Path $scriptDir "stop_bot.ps1")

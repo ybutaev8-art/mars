@@ -4,8 +4,8 @@ $shortcutPath = Join-Path $startupDir "MarsPosBot.lnk"
 $wsh = New-Object -ComObject WScript.Shell
 $shortcut = $wsh.CreateShortcut($shortcutPath)
 $shortcut.TargetPath = "wscript.exe"
-$shortcut.Arguments = "$HOME\.gemini\antigravity\scratch\mars_pos_bot_latest\start_bot_background.vbs"
-$shortcut.WorkingDirectory = "$HOME\.gemini\antigravity\scratch\mars_pos_bot_latest"
+$shortcut.Arguments = "$HOME\Documents\mars_pos_bot\start_bot_background.vbs"
+$shortcut.WorkingDirectory = "$HOME\Documents\mars_pos_bot"
 $shortcut.WindowStyle = 7
 $shortcut.Description = "MARS POS Telegram Boti (Fon rejimida avtostart)"
 $shortcut.Save()

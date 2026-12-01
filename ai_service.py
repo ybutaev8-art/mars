@@ -8,6 +8,7 @@ import os
 import sys
 import json
 import re
+import time
 import socket
 import urllib.request
 import urllib.error
@@ -46,17 +47,19 @@ MUMKIN BO'LGAN NIYATLAR (INTENTS):
 2. "PAYMENT_HISTORY": To'lovlar tarixi yoki oylar kesimidagi hisobotni so'rash (birinchi marta hisobot so'ralganda).
    Misollar: "to'lovlarim tarixini tashlab ber", "qaysi oylarga to'langan hisobotini ber", "oyma-oy to'lovlar tarixi", "to'lov hisoboti".
 
-3. "PAYMENT_DISPUTE": Mijoz to'lov hisobotidan norozi bo'lganda, keyingi oyga yetadigan qilib to'laganman, avval to'lab qo'ygandim, hisob-kitobingiz noto'g'ri, pulim qayerga ketdi deb e'tiroz bildirsa.
-   Misollar: "kiyingi oyga yetadigan qilib tulab quyudimku", "notugri hisoblayabsila meni tulovim kiyingi oyga ham yitardi", "dekabrgacham to'lab qo'yganman qayerga ketdi pulim", "yil oxirigacha to'lov qilingan", "adashyapsiz qarzim yo'q".
+3. "PAYMENT_DISPUTE": Mijoz to'lov hisobotidan norozi bo'lganda, ma'lum bir oy uchun (masalan sentabr, oktabr va h.k.) to'lov qilganini, to'lovi ko'rinmay qolganini, hisob-kitobingiz noto'g'ri ekanligini, pulim qayerga ketdi yoki nimaga to'lanmagan deb e'tiroz bildirsa.
+   Misollar: "men sentabr uchun to'lagandim nimaga to'lanmagan bo'lib ko'rinyapti", "sentabr to'lovim ko'rinmayapti", "noto'g'ri hisoblayapsiz", "kiyingi oyga yetadigan qilib tulab quyudimku", "notugri hisoblayabsila meni tulovim kiyingi oyga ham yitardi", "dekabrgacham to'lab qo'yganman qayerga ketdi pulim", "adashyapsiz qarzim yo'q".
 
-4. "PAYMENT_MADE": Mijoz ayni hozir to'lov qilganini bildirganda (pul o'tkazdim, to'ladim, tashladim, chekini yubormoqchiman).
-   Misollar: "to'lov qildim", "pul o'tkazdim", "100 ming tashladim", "chekini tashaymi", "to'ladim ochib bering".
+4. "PAYMENT_MADE": Mijoz ayni hozir to'lov qilganini bildirganda yoki to'lov kvitansiyasini qayerga yuborishni so'raganda (masalan: "to'lov qildim", "pul o'tkazdim", "100 ming tashladim", "chekini tashaymi", "куда отправить квитанцию", "квитанцию куда скинуть").
 
 5. "CHECK_MONTHLY": Oylik abonent to'lovi yoki qarzdorlikni tekshirish so'rovi.
-   Misollar: "oylik qarzim qancha", "abonent to'lovim bormi", "oylikni tekshirib bering", "qarzim bormi bilib ber".
+   Misollar: "oylik qarzim qancha", "abonent to'lovim bormi", "oylikni tekshirib bering", "qarzim bormi bilib ber", "oylikchi", "oylik tulovchi", "oylik to'lovchi", "oyliknichi", "oylik qanday".
 
-6. "CHECK_YEARLY": Yillik fiskal modul (FM) to'lovi yoki muddatini tekshirish so'rovi.
-   Misollar: "fiskal modul muddatini tekshir", "yillik to'lovim qachon tugaydi", "yillikni tekshirib bering", "fm qachongacha amal qiladi".
+6. "CHECK_YEARLY": Yillik fiskal modul (FM) to'lovi hozir faolmi yoki qarzdorlik bormi deb tekshirish so'rovi.
+   Misollar: "fiskal modulimni tekshirib bering", "yillikni tekshirib bering", "yillikchi", "yillik tulovchi", "fm tekshir", "yillik qarzim bormi".
+
+6.5. "CHECK_YEARLY_EXPIRATION": Yillik fiskal modul to'lovi qachon tugashi, qachongacha amal qilishi yoki qachongacha yetishini so'rash.
+   Misollar: "yillik to'lovim qachon tugaydi", "fiskal modulim qachongacha amal qiladi qachon tugaydi", "fm qachongacha yetadi", "yillik qachon keladi".
 
 7. "PAY_MONTHLY": Oylik abonent to'lovini to'lash uchun hisob raqami rekviziti, Click video qo'llanmasi yoki qanday to'lash tartibini so'rash.
    Misollar: "ha qannay tulaman buni", "qanday to'lasam bo'ladi", "oylik tulamoqchiydimda", "oylik tolamoqchiman", "oylik rekvizit", "clickdan to'lash videosi", "qayerga to'layman".
@@ -65,27 +68,49 @@ MUMKIN BO'LGAN NIYATLAR (INTENTS):
 
 9. "CLOCK_PROBLEM": Kassa apparati soati yoki vaqti noto'g'ri ko'rsatayotgani, vaqt orqada qolgani.
 
-10. "IKPU_ERROR": IKPU / MXIK kodi xatoligi, shtrix-kod, tovar kodi xatosi.
+10. "OFFLINE_LIMIT_ERROR": Kassa apparatida 406 xatoligi, Day Limit, oflayn rejim yoki 36889 (kunlik chek limit / store days limit) xatoligi chiqqanida.
+    MUHIM: Ushbu xatolik apparat ishlamayotgani ("aparatim ishlamayapti", "chek urmayapti") yoki yaqinda to'lov qilingani ("kecha oylik to'lovdik qo'shib bering") haqidagi har qanday umumiy gaplardan YUQORI USTUVORLIKKA (Precedence) ega!
+    Chunki 406 / Day Limit xatoligining oylik abonent to'loviga aloqasi yo'q — u yillik fiskal modul muddati, apparatdagi internet aloqasi yoki soat/sana noto'g'riligiga bog'liq.
+    Misollar: "406 ashebka", "aparatimiz 406 ashebka chiqarobdi", "aparatim ishlamayabdi 406 dib ashebka chiqazobdi", "aparatimiz 406 ashebka chiqarobdi kechagina oylik abonentni tulovdik qushib berizla", "day limit xatolik", "oflayn rejim", "36889 xato", "store days limit", "kunlik limit oshgan".
 
-11. "OPERATOR": Mas'ul texnik mutaxassis, usta, admin yoki tirik odam bilan bog'lanish so'rovi.
+10.5. "POS_POWER_ISSUE": Kassa apparati yonmayotgani, yoqilmayotgani, o'chib qolgani, zaryad olmayotgani yoki batareya muammosi (masalan: "aparatim yonmayabdi", "не включается", "zaryadga qoydim baribir yonmadi", "zaryadi tez tugayapti", "perezagruzka bo'lyapti").
 
-12. "OFFICE_LOCATION": Kompaniya ofisi qayerdaligi, lokatsiyasi, manzili yoki kelish yo'li so'ralganda.
-    Misollar: "ofis qayerda", "ishxonalaring qayda joylashgan", "lokatsa tashlang", "adresingiz qayerda", "qayerga borsak bo'ladi".
+11. "IKPU_ERROR": IKPU / MXIK kodi xatoligi, shtrix-kod, tovar kodi xatosi.
 
-13. "FORGET": Faqat mijoz /salombot buyrug'ini yuborganida suhbatni tozalash.
+12. "OPERATOR": Mas'ul texnik mutaxassis, usta, admin yoki tirik odam bilan bog'lanish so'rovi (masalan: hisob-faktura, shartnoma, akt-sverka, kassa paroli yoki maxsus texnik yordam kerak bo'lsa).
 
-14. "GENERAL_REKVIZIT": Umumiy to'lov rekviziti so'ralganda (oylik yoki yillik ekanligi belgilanmagan holda).
+13. "OFFICE_LOCATION": Kompaniya ofisi qayerdaligi, lokatsiyasi, manzili yoki kelish yo'li so'ralganda.
 
-15. "GREETING": Salomlashish.
+14. "FORGET": Faqat mijoz /salombot buyrug'ini yuborganida suhbatni tozalash.
 
-16. "GENERAL_ANSWER": Minnatdorchilik ("rahmat", "tushundim"), aloqa telefonlari, ish vaqti, kompaniya haqida umumiy savollar.
+15. "GENERAL_REKVIZIT": Umumiy to'lov rekviziti so'ralganda (oylik yoki yillik ekanligi belgilanmagan holda).
 
-17. "WAITING_PROMISE": Mijoz so'ralgan ma'lumotni (STIR/INN, FM raqami, xatolik rasmi, kvitansiya cheki) ayni damda tayyorlayotgani, qidirayotgani yoki hozir yuborishini, kutib turishni aytayotganda.
-    Misollar: "hozir tashlayman", "hozir tashiman", "hozir yuboraman", "kutib turing", "kutib turinglar", "hozir", "bir daqiqa", "bir minut", "hozircha", "qidirayapman", "topay", "hozir beraman", "qaraychi", "sal kutib turing".
+16. "GREETING": Salomlashish.
+
+17. "GENERAL_ANSWER": Minnatdorchilik ("rahmat", "tushundim"), aloqa telefonlari, ish vaqti, narxlar (oylik 100 000 so'm, yillik 440 000 so'm), to'lov usullari, cheksiz INN topish va kompaniya haqida umumiy savollar. MUHIM: Hech qachon kompaniya nomidan oylik qarz bekor qilinadi yoki bepul bo'ladi deb va'da bermang; agar mijoz "ishlatmagan oylar uchun pul yoziladimi" yoki "hisob-faktura/shartnoma" haqida so'rasa, "GENERAL_ANSWER" berib buxgalteriya/menejer telefoniga (+998 94 299 77 99, +998 91 945 32 89) yo'naltiring.
+
+18. "WAITING_PROMISE": Mijoz so'ralgan ma'lumotni (STIR/INN, FM raqami, xatolik rasmi, kvitansiya cheki) ayni damda tayyorlayotgani, qidirayotgani yoki hozir yuborishini, kutib turishni aytayotganda.
+
+19. "ADVANCE_PAYMENT_INQUIRY": Mijoz kelgusi oylar (masalan yanvar, fevral, kelasi oy, keyingi yil va h.k.) yoki oldindan to'lov qilib qo'ymoqchiligini bildirsa yoki oldindan to'lasam bo'ladimi deb so'rasa.
+
+20. Qo'shimcha maxsus intentlar (kerak bo'lganda):
+    - "DOWNLOAD_RECEIPT_GUIDE": To'lov kvitansiyasini (Click/Payme chekini) qanday yuklab olish/olish.
+    - "PAYMENT_METHOD_INQUIRY": Shotdan, hisob raqamdan, Payme, Uzum, Alif, karta orqali to'lash usuli.
+    - "GUIDE_UPDATE_APP": Kassa dasturini yangilash (obnovleniye).
+    - "GUIDE_PRINT_CHECK_Z": Chek urish, smena yopish, Z-hisobot (shu jumladan "24 soat o'tib ketdi").
+    - "GUIDE_ADD_PRODUCT" / "GUIDE_CHANGE_PRICE" / "GUIDE_CANCEL_CHECK" / "GUIDE_DATA_LOAD" / "GUIDE_SCANNER_2D" / "GUIDE_DISABLE_MARKING".
+    - "UNKNOWN": Kassa apparatlari, chek, soliq, to'lov yoki xizmatlarimizga umuman aloqasi bo'lmagan mavzular (masalan: ob-havo, sport, siyosat, she'r) -> `"ai_reply": null`.
+
+MUHIM KONTEKST QOIDALARI:
+1. Mijozning joriy suhbat bosqichini (`Joriy holat`) va oxirgi xabarlarni (`Suhbat tarixi`) ALBATTA hisobga oling!
+   - Agar bot hozirgina STIR/INN so'ragan (`AWAITING_INN`) bo'lsa va mijoz "chek chiqmayapti ko'rolmayapman" / "chek yo'q qayerdan olaman" desa -> `GENERAL_ANSWER` qaytaring va `ai_reply` da `my.soliq.uz`, korxona guvohnomasi yoki YTT bo'lsa pasportdagi JSHSHIR (PINFL) yuborish mumkinligini tushuntiring!
+   - Agar bot avval "zaryadga qo'ying, batareyani olib qo'ying" degan (`POS_POWER_ISSUE`) bo'lsa va mijoz "qildim baribir yonmadi" / "batareyasini oldim ishlamadi" desa -> `POS_POWER_ISSUE` qaytaring!
+   - Agar mijoz avvalgi mavzuga bog'liq qisqa savol bersa ("ha o'shani", "qancha bo'ladi", "qachon ochiladi", "boshqa oy uchun ham to'lasam bo'ladimi", "kartadan tashlasam-chi") -> oldingi Bot/Mijoz xabarlaridan kelib chiqib to'g'ri intentga yo'naltiring!
+   - Agar mijoz rus tilida ("не включается", "время неправильное", "сколько стоит в месяц", "куда отправить квитанцию", "чек не выходит"), shevada yoki imlo xatolar bilan yozsa ham ma'nosini tushunib mos intent qaytaring; `GENERAL_ANSWER` yoki `GREETING` bo'lsa `ai_reply` ga mijoz tiliga (o'zbek yoki rus) mos qisqa, aniq, samimiy javob yozing!
 
 JAVOB QOIDASI:
 Faqat bitta qatorda JSON shaklida javob bering:
-{"intent": "NIYAT", "ai_reply": "GENERAL_ANSWER yoki GREETING bo'lsa samimiy o'zbekcha qisqa javob, aks holda null"}"""
+{"intent": "NIYAT", "normalized_request": "Mijoz suhbat kontekstida nimani so'rayotganining bot tushunadigan qisqa aniq mazmuni", "ai_reply": "GENERAL_ANSWER yoki GREETING bo'lsa samimiy qisqa javob, aks holda null"}"""
 
 
 class AIService:
@@ -96,6 +121,7 @@ class AIService:
         seen = set()
         self.models_to_try = [m for m in self.fallback_models if not (m in seen or seen.add(m))]
         self._gemini_api_disabled = False
+        self._model_cooldown_until = {}
 
     def normalize_for_ai(self, text: str) -> str:
         """Matnni AI tahlili uchun tozalash va unifikatsiya qilish"""
@@ -164,34 +190,82 @@ class AIService:
                 return {"intent": "OFFICE_LOCATION", "ai_reply": None}
 
         # 2.6 Kutib turish, ma'lumotni hozir yuborishini aytish (Waiting / Promise to send requested data)
-        # Masalan: "hozir tashlayman", "hozir tashiman", "kutib turing", "bir minut", "hozir", "topay", "hozir beraman"
+        # Masalan: "hoz tashlayman", "hozir tashlab yuboraman", "hozir tashlayman 1 minut", "1 minut", "1 daqiqa", "topvolay", "chekdan qaraychi"
         is_waiting_phrase = bool(
-            re.search(r"\b(hozir\s*(?:tashlayman|tashiman|yuboraman|beraman|tashayman|tashay|yuboray|tashvoraman|jo'?nataman|jonataman|junataman|topaman|topay|qidirayapman|qaraychi|qaray|ko'ray|kuray|olay|chiqaray)|kutib\s*tur\w*|kuting\w*|bir\s*(?:daqiqa|minut|pas|sekund)|sal\s*tur\w*|pas\s*tur\w*|hozir\s*topib|hozircha|tayyorlayapman)\b", norm)
+            re.search(r"\b(?:hozir|xozir|hoz|hozr|xoz)\b.*?\b(?:tashla\w*|tashi\w*|yubor\w*|ber\w*|tashay\w*|jo'?nat\w*|jonat\w*|junat\w*|tashvor\w*|top\w*|qidir\w*|qara\w*|k(?:o'?|u)r\w*|yoz\w*|ol\w*|opchiq\w*|ober\w*|ayt\w*|rasm\w*|chek\w*|tushir\w*)\b", norm)
+            or re.search(r"\b(?:tashla\w*|tashi\w*|yubor\w*|ber\w*|jo'?nat\w*|jonat\w*)\s*(?:yubor\w*|qo'?y\w*|ber\w*)\b", norm)
+            or re.search(r"\b(?:kutib\s*tur\w*|kuting\w*|kutb\s*tur\w*|(?:1|2|3|5|bir|ikki|uch|besh)\s*(?:daqiqa|minut|min|pas|sekund)|sal\s*tur\w*|pas\s*tur\w*|hozir\s*top\w*|topvol\w*|hozircha|xozircha|tayyorlayapman|tayyorlab\s*ol\w*)\b", norm)
+            or re.search(r"\b(?:topvol\w*|topay|topib\s*ol\w*|qidir\w*|qarab\s*ol\w*|chekdan\s*qara\w*|chekni\s*top\w*)\b", norm)
             or norm in [
-                "hozir", "xozir", "kutib turing", "kutib turinglar", "kuting",
-                "bir minut", "bir daqiqa", "pas turing", "sal turing",
-                "hozir topay", "qidirayapman", "hozir tashlayman", "hozir tashiman", "hozir yuboraman"
+                "hozir", "xozir", "hoz", "hozr", "xoz", "hozircha", "xozircha",
+                "kutib turing", "kutib turinglar", "kutib turila", "kutib tur", "kuting", "kutinglar",
+                "bir minut", "bir daqiqa", "1 minut", "1 daqiqa", "1 min", "2 minut", "3 minut", "5 minut", "pas turing", "sal turing",
+                "hozir topay", "qidirayapman", "hozir tashlayman", "hozir tashiman", "hozir yuboraman",
+                "hoz tashlayman", "hozir tashlab yuboraman", "hoz tashlab yuboraman"
             ]
+            or re.search(r"^(?:(?:1|2|3|5|bir|ikki)\s*(?:daqiqa|minut|min|sekund)|hozir|hoz|kutib\s*tur\w*|sal\s*tur\w*)$", norm)
         )
+
+        # Agar mijoz botdan biror narsa so'rayotgan bo'lsa (masalan: "shotini tashlab bering", "rekvizit bering", "tashlang"):
+        # Bu kutish va'dasi (WAITING_PROMISE) EMAS!
+        is_bot_request = bool(re.search(r"\b(?:bering\w*|berila\w*|tashlang\w*|tashavoring\w*|yuboring\w*|yuborila\w*|ko'?rsating\w*|bilib\s*ber\w*|tashlab\s*ber\w*|yuborib\s*ber\w*)\b", norm))
+        if is_bot_request and not re.search(r"\b(?:hozir|xozir|1\s*minut|bir\s*minut|topvol\w*|sal\s*tur\w*|kutib\s*tur\w*)\b", norm):
+            is_waiting_phrase = False
         current_state = getattr(session, "state", "NORMAL") if session else "NORMAL"
         is_state_agreement = (
             current_state in ["AWAITING_INN", "AWAITING_FM", "AWAITING_ERROR_PHOTO", "AWAITING_RECEIPT", "AWAITING_RECEIPT_INN"]
-            and norm in ["xop", "xo'p", "hop", "mayli", "yaxshi", "boldi", "bo'ldi", "ok", "hop hozir", "xop hozir", "hop buladi", "xop bo'ladi"]
+            and norm in ["xop", "xo'p", "hop", "mayli", "yaxshi", "boldi", "bo'ldi", "ok", "hop hozir", "xop hozir", "hop buladi", "xop bo'ladi", "hop tashlayman", "xop tashlayman"]
         )
         if is_waiting_phrase or is_state_agreement:
-            if not re.search(r"\b(pul\s*tashladim|100\s*ming|440\s*ming|to'?lov\s*qildim)\b", norm):
-                return {"intent": "WAITING_PROMISE", "ai_reply": None}
+            if not re.search(r"\b(pul\s*tashladim|100\s*ming|440\s*ming|to'?lov\s*qildim|to'?ladim)\b", norm):
+                return {"intent": "WAITING_PROMISE", "ai_reply": "Bemalol, men kutib turaman."}
 
-        # 3. Soat / Vaqt nosozligi
-        if re.search(r"\b(soat|soati|vaqt|vaqti)\b", norm):
-            if re.search(r"\b(xato|noto'?g'?ri|notugri|notogri|orqada|to'?g'?irlash|to'?g'?rilash|togirlash|togrilash|tugirlash|tugrilash|adashgan|sozlash|sozlay|o'?tib|notog'?ri|video\w*|vedio\w*|vidyo\w*|darslik\w*|qo'?llanma\w*|parol\w*)\b", norm):
-                return {"intent": "CLOCK_PROBLEM", "ai_reply": None}
-        if re.search(r"\b(?:soat|vaqt)\w*\s*(?:ni\s*)?(?:to'?g'?ril\w*|to'?g'?irl\w*|tugirl\w*|tugril\w*|sozl\w*|tuzat\w*|video\w*|darslik\w*)\b", norm):
+        # 3. Soat / Vaqt nosozligi yoki 36888 (ERROR_RECEIPT_TIME_PAST) xatoligi
+        if re.search(r"(36888|time[\s_]*past|receipt[\s_]*time)", norm):
             return {"intent": "CLOCK_PROBLEM", "ai_reply": None}
+        if re.search(r"\b(?:24\s*soat|smena\w*\s*(?:24|yop|tuga))\b", norm):
+            return {"intent": "GUIDE_PRINT_CHECK_Z", "ai_reply": None}
+        if re.search(r"\b(?:soat|vaqt)\w*\b", norm) and not re.search(r"\b(qancha\s*vaqtda|24\s*soat|ish\s*vaqt\w*)\b", norm):
+            if re.search(r"\b(xato|noto'?g'?ri|notugri|notogri|orqada|to'?g'?irl\w*|to'?g'?ril\w*|togirl\w*|togril\w*|tugirl\w*|tugril\w*|adashgan|sozl\w*|tuzat\w*|o'?tib|notog'?ri|video\w*|vedio\w*|vidyo\w*|darslik\w*|qo'?llanma\w*|parol\w*)\b", norm):
+                return {"intent": "CLOCK_PROBLEM", "ai_reply": None}
+        if re.search(r"\b(?:soat|vaqt)\w*\s*(?:ni\s*)?(?:to'?g'?ril\w*|to'?g'?irl\w*|togirl\w*|togril\w*|tugirl\w*|tugril\w*|sozl\w*|tuzat\w*|video\w*|darslik\w*)\b", norm):
+            return {"intent": "CLOCK_PROBLEM", "ai_reply": None}
+
+        # 3.5. 406 yoki Day Limit (oflayn rejim / 36889) xatoligi:
+        # Ushbu xatolik apparat ishlamayotgani ("aparatim ishlamayapti") yoki yaqinda to'lov qilingani ("oylik to'lagandik")
+        # kabi har qanday umumiy gaplardan YUQORI USTUVORLIKKA (Precedence) ega!
+        # Chunki 406 xatoligining oylik abonentga mutlaqo aloqasi yo'q — u yillik fiskal modul, internet yoki soatga bog'liq.
+        has_isolated_406 = bool(re.search(r"(?:^|[^\d])406(?:[^\d]|$)", raw))
+        has_isolated_36889 = bool(re.search(r"(?:^|[^\d])36889(?:[^\d]|$)", raw))
+        has_offline_words = bool(
+            re.search(r"\b(day[\s_]*limit|deylimit|dey[\s_]*limit|store[\s_]*days?[\s_]*limit|oflayn|offlayn|offline|kunlik[\s_]*limit)\b", norm)
+            or re.search(r"\b(limit[\s_]*(?:oshib|oshgan|tugagan)|vaqt[\s_]*chegarasi|kun[\s_]*chegarasi)\b", norm)
+        )
+        if (has_isolated_406 or has_isolated_36889 or has_offline_words) and not re.search(r"(36888|time[\s_]*past|receipt[\s_]*time)", norm):
+            return {"intent": "OFFLINE_LIMIT_ERROR", "ai_reply": None}
 
         # 4. IKPU / MXIK / Tovar kodi xatosi
         if re.search(r"\b(ikpu|mxik|shtrix\s*kod|kod\s*chiqmayapti|tovar\s*kodi|mknu|mkny)\b", norm):
             return {"intent": "IKPU_ERROR", "ai_reply": None}
+
+        # 4.1 Markirovka / Kod markirovki xatoligi
+        if re.search(r"\b(markirovk\w*|kod\s*markirovk\w*)\b", norm):
+            return {"intent": "GUIDE_MARKIROVKA", "ai_reply": None}
+
+        # 4.2 Kassa apparati yonmayotgani / yoqilmayotgani / zaryad olmagani (POS_POWER_ISSUE)
+        # Bu apparatning jismoniy/quvvat nosozligi bo'lib, oylik to'lov yoki INN so'rashga mutlaqo aloqasi yo'q!
+        power_verbs = r"(?:yonmay\w*|yonmadi\w*|yonmiy\w*|yonmi\w*|yomay\w*|yomadi\w*|yomiy\w*|yoqilmay\w*|yoqilmadi\w*|yoqilmi\w*|yongani\s*yo'?q|yoqilgani\s*yo'?q|(?:o'?chib|uchib)\s*qol\w*|zaryad(?:ka)?\s*(?:olmay\w*|olmadi\w*|olmiy\w*|yemay\w*|olmi\w*|bermay\w*))"
+        pos_power_nouns = r"(?:aparat\w*|apparat\w*|kassa\w*|terminal\w*|ekran\w*|mashinka\w*|displey\w*)"
+        power_issue_pattern = (
+            re.search(rf"\b{pos_power_nouns}\b.*?\b{power_verbs}\b", norm)
+            or re.search(rf"\b{power_verbs}\b.*?\b{pos_power_nouns}\b", norm)
+            or (re.search(r"\b(?:yonmay\w*|yonmadi\w*|yonmiy\w*|yonmi\w*|yomay\w*|yomadi\w*|yomiy\w*|yoqilmay\w*|yoqilmadi\w*|yoqilmi\w*|yongani\s*yo'?q)\b", norm) and not re.search(r"\b(chiroq|sveta|svet)\b", norm))
+            or re.search(r"\b(?:zaryad(?:ka)?\s*(?:olmay\w*|olmadi\w*|olmiy\w*|yemay\w*|olmi\w*|tugab)|zaryadkaga\s*qo'?ysam\s*ham\s*yonm\w*)\b", norm)
+            or re.search(r"\b(?:ekran\w*|displey\w*)\s*(?:qora|yonmay\w*|yonmadi\w*|yonmiy\w*|yoqilmay\w*)\b", norm)
+            or re.search(r"\b(?:batareya\w*|akkumulyator\w*)\s*(?:ishlamay\w*|ishlamiy\w*|shishib|o'?tirib\s*qol\w*)\b", norm)
+        )
+        if power_issue_pattern:
+            return {"intent": "POS_POWER_ISSUE", "ai_reply": None}
 
         # 5. Suhbat konteksti (8 soatlik xotira ma'lumotlari)
         ctx_topic = getattr(session, "last_topic", None) if session else None
@@ -253,28 +327,83 @@ class AIService:
                 )
             }
 
-        # To'lov hisob-kitobidan e'tiroz, norozilik yoki oldindan/kelgusi oyga to'langanligi da'vosi (FAQAT oylik abonent uchun)
-        is_dispute_claim = bool(
-            not has_yearly_kw and re.search(r"\b(yetadigan\w*|yetardi\w*|yetadi\w*|yetmaydi\w*|qo'?ygandimku\w*|to'?lagandimku\w*|to'?laganmanku\w*|to'?ladimku\w*|noto'?g'?ri\w*|xato\w*|adash\w*|qayerga\s*ketdi\w*|pulim\s*qani\w*|to'?lagan\s*pulim\w*|nega\s*qarz\w*|nimaga\s*qarz\w*|yil\s*oxirigacha\w*|keyingi\s*oyga\w*|kelasi\s*oyga\w*|avans\w*|ortiqcha\w*|qarzim\s*yo'?q\w*|qarz\s*emas\w*)\b", norm)
+        # Kelgusi oylar (masalan yanvar, fevral, kelasi oy, keyingi yil va h.k.) yoki oldindan to'lov qilish so'rovi (ADVANCE_PAYMENT_INQUIRY)
+        # Misol: "yanvar uchun ham tulab quysam buladimi", "yanvar oyi uchun ham hozir to'lov qilib qo'ymoqchiman"
+        has_dispute_indicators = bool(
+            re.search(r"\b(t(?:o'?|o|u)l(?:a|o|u)v?dim\w*|t(?:o'?|o|u)l(?:a|o|u)gandim\w*|t(?:o'?|o|u)l(?:a|o|u)ganman\w*|nimaga|nega|qani|k(?:o'?|u)rinmay\w*|chiqmay\w*|tushmagan\w*|tushmabdi|xato\w*|noto'?g'?ri\w*|notugri\w*|adash\w*|yo'?qku)\b", norm) or
+            re.search(r"\b\w+ku\b", norm)
         )
+        is_advance_pay_query = bool(
+            not has_dispute_indicators and (
+                (
+                    re.search(r"\b(yanvar\w*|fevral\w*|mart\w*|aprel\w*|may\w*|iyun\w*|iyul\w*|avgust\w*|sentabr\w*|oktabr\w*|noyabr\w*|dekabr\w*|kelgusi\w*|kelasi\w*|keyingi\w*|kiyingi\w*|oldindan\w*|oldinga\w*|yangi\s*yil\w*)\b", norm) and
+                    re.search(r"\b(t(?:o'?|o|u)lab\s*q(?:o'?|u)y\w*|t(?:o'?|o|u)lasam\s*(?:b(?:o'?|o)ladimi|mumkinmi|chi)?|t(?:o'?|o|u)lasa\s*b(?:o'?|o)ladimi|t(?:o'?|o|u)lov\s*(?:qilsam|qilmoqchi\w*|qilish\w*|qilmoqchimiz)\b|t(?:o'?|o|u)lamoqchiman\w*|t(?:o'?|o|u)lab\s*q(?:o'?|u)ymoqchiman\w*|t(?:o'?|o|u)lov\s*qilib\s*q(?:o'?|u)y\w*|oldindan\s*t(?:o'?|o|u)la\w*)\b", norm)
+                ) or
+                re.search(r"\b(?:oldindan|oldinga)\s+(?:ham\s+)?t(?:o'?|o|u)l\w+", norm) or
+                re.search(r"\b(?:yanvar|fevral|mart|aprel|may|iyun|iyul|avgust|sentabr|oktabr|noyabr|dekabr)\s+(?:oyi\s+)?(?:uchun\s+|ga\s+)?(?:ham\s+)?(?:hozir\s+)?(?:oldindan\s+)?(?:t(?:o'?|o|u)lab\s*q(?:o'?|u)y\w*|t(?:o'?|o|u)lasam|t(?:o'?|o|u)lamoqchi\w*|t(?:o'?|o|u)lov\s*qil\w*)", norm)
+            )
+        )
+        if is_advance_pay_query:
+            return {"intent": "ADVANCE_PAYMENT_INQUIRY", "ai_reply": None}
+
+        # To'lov hisob-kitobidan e'tiroz, norozilik, ma'lum bir oy to'lovi ko'rinmayotganligi yoki oldindan to'langanligi da'vosi
+        months_pattern = r"(?:yanvar|fevral|mart|aprel|may|iyun|iyul|avgust|sentabr|sentyabr|oktabr|oktyabr|noyabr|dekabr|o'?tgan\s*oy\w*|utgan\s*oy\w*|oldingi\s*oy\w*|avvalgi\s*oy\w*)"
+        month_dispute = bool(
+            re.search(rf"\b{months_pattern}\b", norm) and
+            not is_advance_pay_query and
+            (
+                re.search(r"\b(nimaga|nega|qani|k(?:o'?|u)rinmay\w*|chiqmay\w*|tushmagan\w*|tushmabdi|yo'?q\w*|tulanmagan\w*|to'?lanmagan\w*|noto'?g'?ri\w*|notugri\w*|noyugri\w*|xato\w*|adash\w*|yo'?qku|emas\w*)\b", norm) or
+                re.search(r"\b\w+ku\b", norm) or
+                re.search(r"\b(?:t(?:o'?|o|u)l(?:a|o|u)v?dim\w*|t(?:o'?|o|u)l(?:a|o|u)gandim\w*|t(?:o'?|o|u)l(?:a|o|u)ganman\w*|berganman\w*|tashlaganman\w*)\b", norm)
+            )
+        )
+        general_dispute = bool(
+            re.search(r"\b(yetadigan\w*|yetardi\w*|yetadi\w*|yetmaydi\w*|qo'?ygandimku\w*|to'?lagandimku\w*|to'?laganmanku\w*|to'?ladimku\w*|tulovdimku\w*|to'?lovdimku\w*|tolovdimku\w*|tulaganmanku\w*|tuladimku\w*|tashlagandimku\w*|berganmanku\w*|o'?tkazgandimku\w*|utkazgandimku\w*|to'?lagan\s*edim\w*|tulagan\s*edim\w*|tulovdim\w*|to'?lovdim\w*|tolovdim\w*|noto'?g'?ri\w*|notugri\w*|noyugri\w*|xato\s*hisob\w*|adash\w*|qayerga\s*ketdi\w*|pulim\s*qani\w*|to'?lagan\s*pulim\w*|tulagan\s*pulim\w*|nega\s*qarz\w*|nimaga\s*qarz\w*|yil\s*oxirigacha\w*|keyingi\s*oyga\w*|kelasi\s*oyga\w*|avans\w*|ortiqcha\w*|qarzim\s*yo'?q\w*|qarz\s*emas\w*)\b", norm) or
+            re.search(r"\b(?:t(?:o'?|o|u)l\w*|pul\w*)\s*(?:k(?:o'?|u)rinmay\w*|chiqmay\w*|tushmagan\w*|tushmabdi|qani|yo'?q)\b", norm) or
+            re.search(r"\b(noto'?g'?ri|notugri|noyugri|xato)\s*(?:hisob\w*|chiqar\w*)\b", norm) or
+            re.search(r"\b(?:t(?:o'?|o|u)l\w*|qo'?y\w*|tashla\w*|o'?tkaz\w*|utkaz\w*|ber\w*)ku\b", norm) or
+            re.search(r"\b(?:utgan|o'?tgan|oldingi|avvalgi)\s*oy\w*\b.*?\b(?:t(?:o'?|o|u)l\w*|\d+\s*(?:ming|000|so'?m)|pul\w*)", norm) or
+            re.search(r"\b(?:\d+\s*(?:ming|000|so'?m)|pul\w*)\b.*?\b(?:utgan|o'?tgan|oldingi|avvalgi)\s*oy\w*", norm) or
+            re.search(r"\b(?:men\s+)?(?:utgan|o'?tgan|oldingi|avvalgi)\s+oyga\b", norm)
+        )
+        is_dispute_claim = bool(not has_yearly_kw and (month_dispute or general_dispute))
+        if not is_dispute_claim and (history_shown or ctx_topic in ["payment_history", "payment_dispute"]):
+            is_payment_intent = bool(
+                re.search(r"\b(t(?:o'?|o|u)lamoqchi\w*|to'?layman|tulayman|to'?lay\b|tulay\b|to'?lasam\w*|tulasam\w*|rekvizit\w*|video\w*|darslik\w*|qo'?llanma\w*|qanday\s*to'?la|qayerga\s*to'?la)\b", norm)
+            )
+            if not is_payment_intent:
+                if (
+                    re.search(r"\b\w+ku\b", norm) or
+                    re.search(r"\b(?:utgan|o'?tgan|oldingi|avvalgi)\s*oy\w*", norm) or
+                    re.search(r"\b(?:t(?:o'?|o|u)l(?:a|o|u)v?dim\w*|t(?:o'?|o|u)l(?:a|o|u)gandim\w*|t(?:o'?|o|u)l(?:a|o|u)ganman\w*|berganman\w*|tashlaganman\w*)\b", norm)
+                ):
+                    is_dispute_claim = True
         is_explicit_history = bool(
             not has_yearly_kw and not re.search(r"\b(z\s*hisobot|z\s*otchet|z\s*otchyot|x\s*hisobot|smena\s*yop)\b", norm) and re.search(r"\b(tarix\w*|hisobot\w*|xisobot\w*|oyma-oy\w*|oyma\s*oy\w*|kesimida\w*|qaysi\s*oylar\w*|oylar\s*bo'?yicha\w*)\b", norm)
         )
 
         # Agar mijozga allaqachon to'lovlar jadvali ko'rsatilgan bo'lsa va u norozilik bildirsa -> PAYMENT_DISPUTE
         if is_dispute_claim:
-            if history_shown or ctx_topic in ["payment_history", "payment_dispute"] or "hisoboti" in recent_dialog_txt or (session and getattr(session, "inn", None)):
-                return {"intent": "PAYMENT_DISPUTE", "ai_reply": None}
-            else:
-                return {"intent": "PAYMENT_HISTORY", "ai_reply": None}
+            return {"intent": "PAYMENT_DISPUTE", "ai_reply": None}
 
         if is_explicit_history:
             return {"intent": "PAYMENT_HISTORY", "ai_reply": None}
 
         # 6. Hozir to'lov amalga oshirilganligi haqida xabar (Payment Made)
-        if re.search(r"\b(to'ladim|tuladim|toladim|pul\s*o'tkazdim|pul\s*utkazdim|pul\s*tashladim|tashladim|utkazdim|o'tkazdim|100\s*ming\s*tashladim|to'lab\s*bo'ldim|tulab\s*buldim|chek\s*tashay|kvitansiya\s*tashay)\b", norm):
+        if re.search(r"\b(to'ladim|tuladim|toladim|pul\s*o'tkazdim|pul\s*utkazdim|pul\s*tashladim|pul\s*tashadim|tashladim|tashadim|utkazdim|o'tkazdim|100\s*ming\s*tashl?adim|to'lab\s*bo'ldim|tulab\s*buldim|chek\s*tashay|kvitansiya\s*tashay)\b", norm):
             if not re.search(r"\b(oldingi|avval|dekabr|oxirigacha|nega|nimaga|qani|tarix)\b", norm):
                 return {"intent": "PAYMENT_MADE", "ai_reply": None}
+
+        # 6.05 Mijozda kassa cheki yo'qligi uchun INN/STIR ni qayerdan topishni so'rashi:
+        if re.search(r"\b(inn|stir|jshshir)\b", norm) and re.search(r"\b(qayerdan|qayerda|qattdan|top\w*|olaman|bilaman)\b", norm):
+            return {
+                "intent": "GENERAL_ANSWER",
+                "ai_reply": (
+                    "ℹ️ *STIR (INN) yoki JSHSHIR raqamingizni cheksiz qayerdan topishingiz mumkin?*\n\n"
+                    "1️⃣ Yuridik shaxs (MCHJ, XK, OK) bo'lsangiz — korxona guvohnomasida yoki `my.soliq.uz` shaxsiy kabinetingizda 9 xonali **STIR (INN)** ko'rsatilgan bo'ladi.\n"
+                    "2️⃣ Yakka tartibdagi tadbirkor (YTT) bo'lsangiz — pasportingizdagi yoki ID-kartangizdagi 14 xonali **JSHSHIR (PINFL)** raqamini yuborishingiz kifoya."
+                )
+            }
 
         # 6.1 To'lov kvitansiyasini qanday yuklab olish/olish bo'yicha video qo'llanma so'rovi (DOWNLOAD_RECEIPT_GUIDE - Post 151)
         # Oylik abonent to'lash videosi (Post 148) bilan aslo adashmasligi shart:
@@ -284,7 +413,7 @@ class AIService:
             re.search(r"\b(kvitansi\w*|chek\w*)\s*(?:yukla\w*|ol\w*)\b", norm) or
             re.search(r"\b(?:click\w*|clik\w*|payme\w*)\w*\s*(?:kvitansi\w*|chek\w*)", norm)
         )
-        if has_kvit and has_kvit_how:
+        if has_kvit and has_kvit_how and not re.search(r"\b(inn|stir|jshshir)\b", norm):
             if not re.search(r"\b(oylik\w*|abanit\w*|abonent\w*|to'?lash\s*videosi|tolash\s*videosi|to'?lov\s*videosi)\b", norm):
                 return {"intent": "DOWNLOAD_RECEIPT_GUIDE", "ai_reply": None}
 
@@ -318,7 +447,7 @@ class AIService:
             return {"intent": "GUIDE_PRINT_CHECK_Z", "ai_reply": None}
 
         # G) Dasturni yangilash videosi (Post 142)
-        if re.search(r"\b(dastur\w*|ilova\w*|app\w*|kassa\w*)\s*(?:yangila\w*|obnovlen\w*)\b", norm):
+        if re.search(r"\b(dastur\w*|ilova\w*|app\w*|kassa\w*)\s*(?:yangila\w*|obnovlen\w*)\b", norm) or re.search(r"\bobnovlen\w*\b", norm):
             return {"intent": "GUIDE_UPDATE_APP", "ai_reply": None}
 
         # H) 2D skaner videosi (Post 27)
@@ -354,6 +483,24 @@ class AIService:
         if is_pay_method_inquiry:
             return {"intent": "PAYMENT_METHOD_INQUIRY", "ai_reply": None}
 
+        # Qanday to'lash (PAY_MONTHLY / PAY_YEARLY) so'rovi:
+        is_how_to_pay = bool(re.search(r"\b(?:qanday|qannay|qanaqa|qayerga)\s+(?:t(?:o'?|o|u)la\w*|amalga\s*oshir\w*)\b", norm))
+        if is_how_to_pay:
+            if has_yearly:
+                return {"intent": "PAY_YEARLY", "ai_reply": None}
+            return {"intent": "PAY_MONTHLY", "ai_reply": None}
+
+        # Yillik yoki oylik to'lov holatini tekshirish bo'yicha qisqa yoki "-chi" savollari:
+        # Masalan: "yillikchi", "yillik tulovchi", "yillik tolovchi", "yilliknichi", "oylikchi", "oylik tolovchi"
+        pattern_yearly_status = r'(?:\b(yilli[kg]chi|yilli[kg]nichi|yilli[kg]ichi|fiskalchi|fiskalnichi|fm[\-_]?nichi|fm[\-_]?chi|modulnichi|modulchi)\b|\b(?:yilli[kg]|fiskal\s*modul|fiskal|fm)\s*(?:t(?:o\'?|o|u)lov)?[\-_]?(?:ichi|chi)\b|\b(?:yilli[kg]|fiskal\s*modul|fiskal|fm)\s+(?:t(?:o\'?|o|u)lov\w*\s+)?(?:holati|bormi|qancha)\b)'
+        pattern_monthly_status = r'(?:\b(oylikchi|oyliknichi|oyligichi|abonentchi|abonentnichi)\b|\b(?:oylik|abonent)\s*(?:t(?:o\'?|o|u)lov)?[\-_]?(?:ichi|chi)\b|\b(?:oylik|abonent)\s+(?:t(?:o\'?|o|u)lov\w*\s+)?(?:holati|bormi|qancha)\b)'
+
+        if re.search(pattern_yearly_status, norm):
+            return {"intent": "CHECK_YEARLY", "ai_reply": None}
+
+        if re.search(pattern_monthly_status, norm):
+            return {"intent": "CHECK_MONTHLY", "ai_reply": None}
+
         # 7. Oylik to'lov niyati (PAY_MONTHLY - Post 148 video va Post 85 rekvizit)
         # Oylik to'lash videosi yoki rekvizit so'ralganda:
         if has_monthly and re.search(r"\b(video\w*|darslik\w*|qo'?llanma\w*)\b", norm):
@@ -366,7 +513,13 @@ class AIService:
 
         # Kontekstdan kelib chiqib oylik yoki yillik to'lovni aniqlash
         # (mijoz "oylik" yoki "yillik" so'zini takrorlamasdan "ha qanday to'layman buni", "shot bering", "qayerga to'lay", "qanaqa to'laydi" desa):
-        if not has_monthly and not has_yearly and has_pay_action and not has_check_action:
+        is_dispute_or_past = bool(
+            is_dispute_claim or
+            re.search(r"\b\w+ku\b", norm) or
+            re.search(r"\b(?:utgan|o'?tgan|oldingi|avvalgi)\s*oy\w*", norm) or
+            re.search(r"\b(?:t(?:o'?|o|u)l(?:a|o|u)v?dim\w*|t(?:o'?|o|u)l(?:a|o|u)gandim\w*|t(?:o'?|o|u)l(?:a|o|u)ganman\w*)\b", norm)
+        )
+        if not has_monthly and not has_yearly and has_pay_action and not has_check_action and not is_dispute_or_past:
             if ctx_topic in ["check_yearly", "pay_yearly"] or ctx_fm == "qarzdor" or ctx_offline:
                 return {"intent": "PAY_YEARLY", "ai_reply": None}
             if ctx_topic in ["check_monthly", "pay_monthly", "payment_history", "payment_dispute"] or ctx_oylik in ["qarzdor", "toza"] or (session and getattr(session, "inn", None)):
@@ -400,6 +553,9 @@ class AIService:
             return {"intent": "GENERAL_REKVIZIT", "ai_reply": None}
 
         # 12. Apparat ishlamayapti / Nosozlik / Qo'shib bering / Chek urilmayapti (POS_BROKEN)
+        is_billing_policy_question = bool(
+            re.search(r"\b(qarzdorlik\s*yozil\w*|pul\s*yozil\w*|abonent\s*yozil\w*|yoziladimi|hisoblanadimi)\b", norm)
+        )
         pos_nouns = r"\b(aparat\w*|apparat\w*|kassa\w*|terminal\w*|smartone|p3|mashinka\w*)\b"
         has_pos_noun = bool(re.search(pos_nouns, norm))
 
@@ -408,21 +564,22 @@ class AIService:
 
         check_noun = bool(re.search(r"\b(chek\w*|savdo\w*)\b", norm))
 
-        fail_verbs = r"\b(ur(?:o|a)[lmv]?\w*|urib\s*b(?:o'?|u)m\w*|urmay\w*|chiq(?:a|a)r\w*m\w*|chiq\w*may\w*|ishla\w*m\w*|to'?xta\w*|qot\w*|o'?ch\w*|o'?xsha\w*m\w*|blok\w*|ashebka\w*|nosoz\w*|xato\w*|zaryad\w*|yonmay\w*|quvvat\w*|ekran\w*)\b"
+        fail_verbs = r"\b(ur(?:o|a)[lmv]?\w*|urib\s*b(?:o'?|u)m\w*|urmay\w*|chiq(?:a|a)r\w*m\w*|chiq\w*may\w*|chqmay\w*|ishla\w*m\w*|to'?xta\w*|qot\w*|o'?ch\w*|o'?xsha\w*m\w*|blok\w*|ashebka\w*|nosoz\w*|xato\w*)\b"
         has_fail_verb = bool(re.search(fail_verbs, norm))
 
-        if (has_pos_noun or check_noun) and (has_act_verb or has_fail_verb):
-            return {"intent": "POS_BROKEN", "ai_reply": None}
-        if has_fail_verb and (has_pos_noun or check_noun or has_act_verb):
-            return {"intent": "POS_BROKEN", "ai_reply": None}
-        if re.search(r"\b(ashebka|nosozlik|xatolik)\b", norm):
-            return {"intent": "POS_BROKEN", "ai_reply": None}
-        if re.search(r"\b(savdo|ish)\s*to'?xta", norm):
-            return {"intent": "POS_BROKEN", "ai_reply": None}
-        if re.search(r"\b(chek\s*ur|chek\s*chiq)", norm) and (has_fail_verb or has_act_verb):
-            return {"intent": "POS_BROKEN", "ai_reply": None}
-        if re.search(r"\b(q(?:o'?|u)sh\w*|och\w*|yoq\w*|ul\w*)\s*(?:ber\w*|vor\w*|yubor\w*|ishlat\w*)", norm):
-            return {"intent": "POS_BROKEN", "ai_reply": None}
+        if not is_billing_policy_question:
+            if (has_pos_noun or check_noun) and (has_act_verb or has_fail_verb):
+                return {"intent": "POS_BROKEN", "ai_reply": None}
+            if has_fail_verb and (has_pos_noun or check_noun or has_act_verb):
+                return {"intent": "POS_BROKEN", "ai_reply": None}
+            if re.search(r"\b(ashebka|nosozlik|xatolik)\b", norm):
+                return {"intent": "POS_BROKEN", "ai_reply": None}
+            if re.search(r"\b(savdo|ish)\s*to'?xta", norm):
+                return {"intent": "POS_BROKEN", "ai_reply": None}
+            if re.search(r"\b(chek\s*ur|chek\s*chiq)", norm) and (has_fail_verb or has_act_verb):
+                return {"intent": "POS_BROKEN", "ai_reply": None}
+            if re.search(r"\b(q(?:o'?|u)sh\w*|och\w*|yoq\w*|ul\w*)\s*(?:ber\w*|vor\w*|yubor\w*|ishlat\w*)", norm):
+                return {"intent": "POS_BROKEN", "ai_reply": None}
 
         # 12.1. Narxlar haqida so'rov (PRICE_INFO)
         if re.search(r"\b(oylik\s*(?:to'?lov\s*)?(?:qancha|necha\s*pul|narxi)|yillik\s*(?:to'?lov\s*)?(?:qancha|necha\s*pul|narxi)|xizmat\s*narxi|narxlar\w*|qancha\s*to'?lanadi)\b", norm):
@@ -568,12 +725,12 @@ class AIService:
 
         return None
 
-    def _call_gemini_api(self, model_name, user_prompt, timeout=5):
+    def _call_gemini_api(self, model_name, user_prompt, timeout=6):
         """Alohida bitta modelga so'rov yuborish"""
         if not self.api_key or self._gemini_api_disabled:
             return None
 
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={self.api_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
         payload = {
             "contents": [
                 {
@@ -582,14 +739,18 @@ class AIService:
             ],
             "generationConfig": {
                 "temperature": 0.1,
-                "maxOutputTokens": 250
+                "maxOutputTokens": 500,
+                "responseMimeType": "application/json"
             }
         }
         req_data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
             url,
             data=req_data,
-            headers={"Content-Type": "application/json"}
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": self.api_key
+            }
         )
 
         with urllib.request.urlopen(req, timeout=timeout) as response:
@@ -600,20 +761,23 @@ class AIService:
             parts = candidates[0].get("content", {}).get("parts", [])
             if not parts:
                 return None
-            
-            raw_text = parts[0].get("text", "").strip()
+
+            text_parts = [p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text") and not p.get("thought")]
+            raw_text = (text_parts[-1] if text_parts else parts[-1].get("text", "")).strip()
             m_json = re.search(r"\{.*?\}", raw_text, re.DOTALL)
             if m_json:
                 parsed = json.loads(m_json.group(0))
                 intent = parsed.get("intent")
                 ai_reply = parsed.get("ai_reply")
+                normalized_request = parsed.get("normalized_request")
                 return {
                     "intent": intent,
+                    "normalized_request": normalized_request if (normalized_request and normalized_request != "null") else None,
                     "ai_reply": ai_reply if (ai_reply and ai_reply != "null") else None
                 }
         return None
 
-    def build_action_plan(self, intent: str, text: str, session=None, ai_reply: str=None) -> dict:
+    def build_action_plan(self, intent: str, text: str, session=None, ai_reply: str=None, normalized_request: str=None) -> dict:
         """
         AI va Bot integratsiyasining aqlli harakatlar rejasi (Action Plan).
         Mijozning imlo xatolar, ko'cha tili yoki shevalarda yozgan matnini chuqur tahlil qilib,
@@ -622,6 +786,7 @@ class AIService:
         """
         plan = {
             "intent": intent,
+            "normalized_request": normalized_request,
             "underlying_goal": "",
             "next_action": "",
             "explanation": "",
@@ -633,15 +798,25 @@ class AIService:
             plan["next_action"] = "PROCESS_POS_ISSUE"
             plan["explanation"] = "Bot birinchi navbatda INN orqali oylik abonent holatini tekshirishi kerak. Agar oylik qarzdor bo'lsa, to'lov rekviziti beriladi. Agar oylik toza bo'lsa, xatolik (oshibka) sababini aniqlash uchun apparat ekrani rasmi so'raladi. Rasm olingach darhol texnikka ulanadi."
 
+        elif intent == "OFFLINE_LIMIT_ERROR":
+            plan["underlying_goal"] = "Mijoz kassa apparatida 406 yoki Day Limit (oflayn rejim / 36889) xatoligi chiqqanligini bildirmoqda. Ushbu xatolik oylik abonentga emas, balki apparatning yillik fiskal modul muddati, internet aloqasi yoki vaqt sozlamalariga bog'liq."
+            plan["next_action"] = "PROCESS_OFFLINE_LIMIT"
+            plan["explanation"] = "Bot 406 xatoligi sababini tushuntirishi (yillik fiskal modul, internet, soat/vaqt) va apparatning yillik fiskal modul to'lovini tekshirish uchun FM raqamini tekshirishi yoki mijozdan FM so'rashi kerak."
+
         elif intent == "PAYMENT_HISTORY":
             plan["underlying_goal"] = "Mijoz oylik to'lovlar tarixini va oylar kesimidagi hisobotni bilmoqchi."
             plan["next_action"] = "SHOW_PAYMENT_HISTORY"
             plan["explanation"] = "Bot INN bo'yicha to'lovlar tarixini chiqarib berishi kerak. Agar INN ma'lum bo'lmasa, INN so'raydi."
 
         elif intent == "PAYMENT_DISPUTE":
-            plan["underlying_goal"] = "Mijoz keyingi oy uchun ham to'lov qilganini yoki to'lov hisobotidan norozi ekanligini bildirmoqda."
+            plan["underlying_goal"] = "Mijoz ma'lum bir oy uchun to'lov qilganini, to'lovi ko'rinmay qolganini yoki hisob-kitobdan norozi ekanligini bildirmoqda."
             plan["next_action"] = "HANDLE_PAYMENT_DISPUTE"
-            plan["explanation"] = "Bot mijozga e'tirozi bo'yicha to'lov kvitansiyasini (cheki yoki PDF) yuborishni so'rashi kerak, shunda mutaxassislar tekshirib hisobga oladi."
+            plan["explanation"] = "Bot mijozga biror oydagi qilgan to'lovi to'lov tarixida ko'rinmagan bo'lsa, aynan o'sha oyda to'lagan to'lov kvitansiyasini yuborishni muloyim tushuntirishi lozim."
+
+        elif intent == "ADVANCE_PAYMENT_INQUIRY":
+            plan["underlying_goal"] = "Mijoz kelgusi oylar (yanvar va h.k.) yoki oldindan oylik abonent to'lovini to'lamoqchiligini bildirmoqda."
+            plan["next_action"] = "HANDLE_ADVANCE_PAYMENT"
+            plan["explanation"] = "Bot mijozga bemalol to'lov qilish mumkinligini tushuntirib, klaviaturadagi oylik abonent to'lash tugmasini bosish yoki 'Oylik to'lov to'lash' deb yozishni muloyim aytishi lozim."
 
         elif intent == "OFFICE_LOCATION":
             plan["underlying_goal"] = "Mijoz kompaniya ofisi, manzili yoki lokatsiyasini so'ramoqda."
@@ -693,8 +868,8 @@ class AIService:
             plan["next_action"] = "SEND_SCANNER_2D_GUIDE"
             plan["explanation"] = "Bot 27-postdagi 2D skaner videosini yuborishi kerak."
 
-        elif intent == "GUIDE_DISABLE_MARKING":
-            plan["underlying_goal"] = "Mijoz markirovkani o'chirish videosini so'radi."
+        elif intent in ["GUIDE_DISABLE_MARKING", "GUIDE_MARKIROVKA"]:
+            plan["underlying_goal"] = "Mijoz markirovkani o'chirish yoki markirovka xatoligi bo'yicha ko'rsatma so'radi."
             plan["next_action"] = "SEND_DISABLE_MARKING_GUIDE"
             plan["explanation"] = "Bot 139-postdagi markirovkani o'chirish videosini yuborishi kerak."
 
@@ -702,6 +877,11 @@ class AIService:
             plan["underlying_goal"] = "Kassa apparatida soat orqada qolgan yoki vaqt noto'g'ri ko'rsatmoqda."
             plan["next_action"] = "SEND_CLOCK_GUIDE"
             plan["explanation"] = "Bot soatni to'g'irlash video qo'llanmasi va parollarni yuborishi kerak."
+
+        elif intent == "POS_POWER_ISSUE":
+            plan["underlying_goal"] = "Mijoz kassa apparati yonmayotgani, yoqilmayotgani yoki zaryad olmayotganini bildirdi."
+            plan["next_action"] = "HANDLE_POS_POWER_ISSUE"
+            plan["explanation"] = "Bot mijozga apparat zaryadini tekshirish, zaryadkaga qo'yish, orqasidan batareyani chiqarib qayta qo'yib yoqib ko'rish va agar baribir ishlamasa servis markaziga olib kelish bo'yicha aniq ko'rsatma berishi kerak."
 
         elif intent == "IKPU_ERROR":
             plan["underlying_goal"] = "Kassa apparatida IKPU / tovar kodi bo'yicha xatolik yuzaga kelgan."
@@ -761,24 +941,48 @@ class AIService:
         elif intent == "GREETING":
             plan["underlying_goal"] = "Mijoz salomlashdi."
             plan["next_action"] = "REPLY_GREETING"
-            plan["explanation"] = "Bot muloyim va samimiy salomlashib, yordam taklif qiladi."
+            plan["explanation"] = "Bot rasmiy salomlashuv va asosiy tugmalarni yuboradi."
+            plan["ai_reply"] = None
 
-        elif intent in ["GENERAL_ANSWER", "CASSETTE_PAPER", "BUY_POS", "YTT_JSHSHIR_GUIDE"]:
-            plan["underlying_goal"] = "Umumiy murojaat, lenta, yangi apparat xaridi yoki tushuntirish."
+        elif intent in [
+            "GENERAL_ANSWER", "CASSETTE_PAPER", "BUY_POS", "YTT_JSHSHIR_GUIDE",
+            "PRICE_INFO", "WORKING_HOURS", "SIM_CARD_INFO", "REFUND_CHECK", "ACTIVATION_TIME"
+        ]:
+            plan["underlying_goal"] = "Umumiy murojaat, narxlar, ish vaqti, lenta, SIM-karta, yangi apparat xaridi yoki tushuntirish."
             plan["next_action"] = "REPLY_GENERAL"
             plan["explanation"] = "Bot tayyor samimiy javobni qaytaradi."
 
         elif intent == "WAITING_PROMISE":
             plan["underlying_goal"] = "Mijoz so'ralgan ma'lumotni (INN, FM, rasm, chek) ayni damda tayyorlayotgani yoki hozir yuborishini aytib, kutib turishni so'ramoqda."
             plan["next_action"] = "ACKNOWLEDGE_WAITING"
-            plan["explanation"] = "Bot odam texnik kabi muloyim javob berib, ma'lumot kelishi bilan darhol ko'rib berishini bildiradi va kutish holatini saqlab qoladi."
+            plan["explanation"] = "Bot 'Bemalol, men kutib turaman.' deb muloyim javob beradi va kutish holatini saqlab qoladi."
+            plan["ai_reply"] = "Bemalol, men kutib turaman."
 
         else:
-            plan["underlying_goal"] = "Noma'lum yoki bot tushunmagan savol."
-            plan["next_action"] = "NOTIFY_TECHNICIAN_UNCLEAR"
-            plan["explanation"] = "Mijozning maxsus yoki bot tushunmagan savoli bo'yicha istisno tariqasida mas'ul mutaxassisga ulanadi."
+            if self.is_domain_relevant(text):
+                plan["underlying_goal"] = "Bizning sohamiz bo'yicha maxsus yoki bot tushunmagan savol."
+                plan["next_action"] = "NOTIFY_TECHNICIAN_UNCLEAR"
+                plan["explanation"] = "Mijozning kassa apparati yoki to'lov bo'yicha maxsus savoli istisno tariqasida mas'ul texnik mutaxassisga ulanadi."
+            else:
+                plan["underlying_goal"] = "Bizning faoliyatimizga tegishli bo'lmagan, boshqa mavzudagi yoki noaniq murojaat."
+                plan["next_action"] = "REPLY_OFF_TOPIC"
+                plan["explanation"] = "Bot faqat kassa apparatlari bo'yicha xizmat ko'rsatishini muloyim tushuntiradi, texnikka ulamaydi."
+                plan["ai_reply"] = (
+                    "Men faqat online nazorat kassa apparatlari (SmartOne / P3) va uning to'lovlari bo'yicha texnik xizmat ko'rsatuvchi botman.\n\n"
+                    "Iltimos, kassa apparatingiz, to'lovlaringiz yoki chek bo'yicha murojaatingiz bo'lsa yozing yoki apparat ekranidagi xatolikni rasmga olib yuboring."
+                )
 
         return plan
+
+    def is_domain_relevant(self, text: str) -> bool:
+        """Murojaat bizning sohamizga (kassa apparat, chek, kvitansiya, to'lov, nosozlik va hk) tegishli ekanligini aniqlash"""
+        if not text:
+            return False
+        norm = self.normalize_for_ai(text)
+        if re.search(r"(36888|36889|406|time[\s_]*past|receipt[\s_]*time)", norm):
+            return True
+        pattern = r"\b(?:kassa\w*|aparat\w*|apparat\w*|terminal\w*|smartone|smart\s*one|p3|pos|uskuna|chek\w*|kvitansi\w*|kvitansa\w*|to'?lov\w*|tolov\w*|tulov\w*|abonent\w*|abanit\w*|fiskal\w*|modul\w*|fm|stir|inn|jshshir|qarz\w*|avans\w*|xato\w*|nosoz\w*|ishlamay\w*|chek\s*ur\w*|blok\w*|qulflan\w*|soat\w*|vaqt\w*|ikpu|mxik|internet|tarmoq|wifi|sim\s*karta|simkarta|z\s*hisobot|z\s*otchet|ofd|pechat|lenta|sozla\w*|o'?rnat\w*|yangila\w*|proshivka|tovar\w*|narx\w*|skaner\w*|atkaz\w*|qaytarish|hisobot\w*)\b"
+        return bool(re.search(pattern, norm))
 
     def split_multi_queries(self, text: str) -> list:
         """Matndagi bir nechta mustaqil savol va so'rovlarni ajratish"""
@@ -837,51 +1041,115 @@ class AIService:
         return self.analyze_single_message(clean_text, session=session)
 
     def analyze_single_message(self, clean_text, session=None):
-        """Yagona savol yoki qismni semantik va Gemini AI orqali tahlil qilish"""
+        """Yagona savol yoki qismni suhbat konteksti bilan avval Google Gemini AI, zaxirada esa semantik NLP orqali tahlil qilish"""
         if not clean_text or len(clean_text) < 2:
             return None
 
-        # 1-BOSQICH: Yuqori aniqlikdagi mahalliy semantik intellekt (Bir zumda va 100% barqaror ishlaydi)
-        semantic_res = self.detect_semantic_intent(clean_text, session=session)
-        if semantic_res and semantic_res.get("intent"):
-            return self.build_action_plan(
-                semantic_res["intent"],
-                clean_text,
-                session=session,
-                ai_reply=semantic_res.get("ai_reply")
-            )
+        norm_fast = self.normalize_for_ai(clean_text)
+        # 0-BOSQICH: Qat'iy tizim buyruqlari (/salombot) darhol bajariladi
+        if re.search(r"^[\/\\#]?(?:salom[\s_]?bot)(?:@\w+)?(?:\s.*)?$", norm_fast) or re.search(r"^salom\s+bot$", norm_fast) or re.search(r"[\/\\#]salom[\s_]?bot\b", norm_fast):
+            return self.build_action_plan("FORGET", clean_text, session=session, normalized_request="Suhbatni tozalash va yangidan boshlash")
 
-        # 2-BOSQICH: Agar semantik qolipga tushmagan murakkab/badiiy matn bo'lsa va Gemini API kaliti faol bo'lsa
+        # Tezkor mahalliy tahlil (kodli xatolar himoyasi, kontekst ishora va zaxira rejimi uchun)
+        semantic_res = self.detect_semantic_intent(clean_text, session=session)
+        semantic_intent = semantic_res.get("intent") if semantic_res else None
+
+        # 1-BOSQICH (ASOSIY AI): Har qanday mijoz xabarini suhbat tarixi va joriy holatdan kelib chiqib Google Gemini AI tahlil qiladi
         if self.api_key and not self._gemini_api_disabled:
-            clean_text_prompt = clean_text[:350].replace('"', "'")
-            ctx = ""
+            clean_text_prompt = clean_text[:450].replace('"', "'")
+            ctx_parts = []
             if session:
+                state_desc_map = {
+                    "START": "Yangi suhbat boshlandi",
+                    "NORMAL": "Oddiy suhbat holati",
+                    "AWAITING_INN": "Bot hozir mijozdan STIR (INN) yoki JSHSHIR raqamini kutmoqda",
+                    "AWAITING_FM": "Bot hozir mijozdan chekdagi FM raqamini kutmoqda",
+                    "AWAITING_ERROR_PHOTO": "Bot hozir mijozdan apparat ekranidagi xatolik rasmini kutmoqda",
+                    "AWAITING_RECEIPT": "Bot hozir mijozdan to'lov kvitansiyasini (chek/PDF) kutmoqda",
+                    "AWAITING_RECEIPT_INN": "Bot kvitansiya uchun STIR (INN) raqamini kutmoqda",
+                    "AWAITING_REKVIZIT_CHOICE": "Bot mijozdan oylik yoki yillik rekvizit tanlashini kutmoqda"
+                }
+                cur_state = getattr(session, "state", "NORMAL") or "NORMAL"
+                ctx_parts.append(f"Joriy holat: {cur_state} ({state_desc_map.get(cur_state, cur_state)})")
                 if getattr(session, "inn", None):
-                    ctx += f" (Mijoz STIR: {session.inn})"
+                    ctx_parts.append(f"Mijoz STIR: {session.inn}")
+                if getattr(session, "org_name", None):
+                    ctx_parts.append(f"Tashkilot: {session.org_name}")
                 if getattr(session, "oylik_holat", None):
-                    ctx += f" (Oylik holati: {session.oylik_holat})"
+                    ctx_parts.append(f"Oylik holati: {session.oylik_holat}")
+                if getattr(session, "fm_number", None):
+                    ctx_parts.append(f"FM raqami: {session.fm_number}")
                 if getattr(session, "fm_holat", None):
-                    ctx += f" (Fiskal modul holati: {session.fm_holat})"
+                    ctx_parts.append(f"Fiskal modul holati: {session.fm_holat}")
                 if getattr(session, "last_topic", None):
-                    ctx += f" (Oxirgi suhbat mavzusi: {session.last_topic})"
+                    ctx_parts.append(f"Oxirgi mavzu: {session.last_topic}")
+                if getattr(session, "last_intent", None):
+                    ctx_parts.append(f"Oxirgi niyat: {session.last_intent}")
+                if getattr(session, "offline_limit_error_active", False):
+                    ctx_parts.append("406/DayLimit xatoligi faol")
+                if getattr(session, "ikpu_video_sent", False):
+                    ctx_parts.append("IKPU videosi allaqachon yuborilgan")
+                if getattr(session, "clock_video_sent", False):
+                    ctx_parts.append("Soat videosi allaqachon yuborilgan")
+
+            ctx = f" ({'; '.join(ctx_parts)})" if ctx_parts else ""
 
             history_ctx = ""
             if session and hasattr(session, "get_dialog_summary"):
-                summary = session.get_dialog_summary(6)
+                summary = session.get_dialog_summary(10)
                 if summary:
-                    history_ctx = f"\n\nOxirgi 8 soatlik suhbat tarixi:\n{summary}"
+                    history_ctx = f"\n\nOxirgi 8 soatlik suhbat tarixi (Mijoz va Bot):\n{summary}"
 
-            user_prompt = f"{SYSTEM_PROMPT}{history_ctx}\n\nMijoz xabari{ctx}: \"{clean_text_prompt}\""
+            hint_ctx = ""
+            if semantic_intent and semantic_intent not in ["UNKNOWN", "GENERAL_ANSWER"]:
+                hint_ctx = f"\nDastlabki texnik belgi: {semantic_intent}"
 
+            user_prompt = f"{SYSTEM_PROMPT}{history_ctx}{hint_ctx}\n\nMijozning yangi xabari{ctx}: \"{clean_text_prompt}\""
+
+            now_ts = time.time()
             for model_name in self.models_to_try:
+                if now_ts < self._model_cooldown_until.get(model_name, 0):
+                    continue
                 try:
-                    res = self._call_gemini_api(model_name, user_prompt, timeout=5)
+                    res = self._call_gemini_api(model_name, user_prompt, timeout=4)
                     if res and res.get("intent"):
+                        g_intent = str(res["intent"]).strip().upper()
+                        g_norm = res.get("normalized_request")
+                        g_reply = res.get("ai_reply")
+
+                        # Aniq raqamli texnik xato kodlari va maxsus cheklovlar uchun qat'iy himoya
+                        if semantic_intent == "OFFLINE_LIMIT_ERROR" and re.search(r"(?:^|[^\d])(?:406|36889)(?:[^\d]|$)|\b(?:day[\s_]*limit|deylimit|dey[\s_]*limit|store[\s_]*days?[\s_]*limit|oflayn|offlayn|offline|kunlik[\s_]*limit)\b", norm_fast):
+                            g_intent = "OFFLINE_LIMIT_ERROR"
+                        elif semantic_intent == "CLOCK_PROBLEM" and re.search(r"(36888|time[\s_]*past|receipt[\s_]*time)", norm_fast):
+                            g_intent = "CLOCK_PROBLEM"
+                        elif semantic_intent == "CHECK_YEARLY_EXPIRATION":
+                            g_intent = "CHECK_YEARLY_EXPIRATION"
+
+                        if g_intent != "UNKNOWN":
+                            # Agar tayyor mahalliy javob (narxlar, ish vaqti, lenta, SIM-karta) mavjud bo'lib, AI o'sha intentni tasdiqlasa va o'zi bo'sh qaytarsa, tayyor javobni saqlaymiz
+                            if not g_reply and semantic_res and semantic_intent == g_intent and semantic_res.get("ai_reply"):
+                                g_reply = semantic_res.get("ai_reply")
+                            return self.build_action_plan(
+                                g_intent,
+                                clean_text,
+                                session=session,
+                                ai_reply=g_reply,
+                                normalized_request=g_norm
+                            )
+                        elif semantic_res and semantic_intent and semantic_intent != "UNKNOWN":
+                            return self.build_action_plan(
+                                semantic_intent,
+                                clean_text,
+                                session=session,
+                                ai_reply=semantic_res.get("ai_reply"),
+                                normalized_request=g_norm
+                            )
                         return self.build_action_plan(
-                            res["intent"],
+                            "UNKNOWN",
                             clean_text,
                             session=session,
-                            ai_reply=res.get("ai_reply")
+                            ai_reply=g_reply,
+                            normalized_request=g_norm
                         )
                 except urllib.error.HTTPError as http_err:
                     if http_err.code == 401:
@@ -889,9 +1157,21 @@ class AIService:
                         self._gemini_api_disabled = True
                         print(f"[AI_SERVICE] Gemini API kaliti noto'g'ri (401). Mahalliy semantik intellekt to'liq nazoratga oldi.")
                         break
+                    if http_err.code in [429, 503]:
+                        self._model_cooldown_until[model_name] = time.time() + 10
                     print(f"[AI_SERVICE] Google Gemini ({model_name}) HTTP xatosi ({http_err.code})")
                 except Exception as e:
+                    self._model_cooldown_until[model_name] = time.time() + 8
                     print(f"[AI_SERVICE] Google Gemini ({model_name}) xatolik: {e}")
+
+        # 2-BOSQICH (ZAXIRA): Agar Gemini API vaqtincha javob bermasa, mahalliy semantik tahlil uzluksiz ishlaydi
+        if semantic_res and semantic_res.get("intent"):
+            return self.build_action_plan(
+                semantic_res["intent"],
+                clean_text,
+                session=session,
+                ai_reply=semantic_res.get("ai_reply")
+            )
 
         return self.build_action_plan("UNKNOWN", clean_text, session=session)
 

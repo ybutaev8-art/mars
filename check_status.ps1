@@ -1,5 +1,5 @@
 $scriptDir = $PSScriptRoot
-if (-not $scriptDir) { $scriptDir = "$HOME\.gemini\antigravity\scratch\mars_pos_bot_latest" }
+if (-not $scriptDir) { $scriptDir = "$HOME\Documents\mars_pos_bot" }
 
 $procs = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*bot.py*" -and $_.Name -like "python*" }
 if ($procs) {

@@ -1,0 +1,22 @@
+[
+  {
+    "id": "2.4",
+    "domain": "2. Yillik Fiskal Modul (FM)",
+    "name": "Yillik to'lov qachon tugashi so'rovi",
+    "input": "fiskal modulim qachongacha amal qiladi qachon tugaydi",
+    "actual_intent": "CHECK_YEARLY",
+    "actual_action": "CHECK_YEARLY",
+    "sent_messages_preview": "Yillik fiskal modul to'lovingizni tekshirib berishimni istasangiz, aparatingizning fiskal modul raqamini yuboring.\n\nℹ️ *",
+    "error": "Expected Intent 'CHECK_YEARLY_EXPIRATION', got 'CHECK_YEARLY'"
+  },
+  {
+    "id": "6.3",
+    "domain": "6. Suhbat Boshqaruvi va Odob",
+    "name": "Assalomu alaykum",
+    "input": "Assalomu alaykum",
+    "actual_intent": "GREETING",
+    "actual_action": "REPLY_GREETING",
+    "sent_messages_preview": "Va alaykum assalom! MARS ELEKTRON TEXNIKA MCHJ rasmiy yordam botiga xush kelibsiz. SmartOne va P3 kassa apparatlari bo'y",
+    "error": "Response validation failed (condition not met)"
+  }
+]

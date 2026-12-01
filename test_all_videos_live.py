@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 import os
 import sys
 import time
@@ -7,8 +7,8 @@ from telethon import TelegramClient
 
 API_ID = 2040
 API_HASH = "b18441a1ff607e10a989891a5462e627"
-SESSION_PATH = r"C:\Users\YASHNARBEK\.gemini\antigravity\scratch\mars_pos_bot\data\test_runner_session"
-LOG_FILE = r"C:\Users\YASHNARBEK\.gemini\antigravity\scratch\mars_pos_bot\video_tests_results.txt"
+SESSION_PATH = r"C:\Users\YASHNARBEK\Documents\mars_pos_bot\data\test_runner_session"
+LOG_FILE = r"C:\Users\YASHNARBEK\Documents\mars_pos_bot\video_tests_results.txt"
 
 def log_test(text):
     print(text, flush=True)
@@ -101,3 +101,4 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
+

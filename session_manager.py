@@ -19,7 +19,8 @@ class UserSession:
         self.created_at = time.time()
         self.last_activity = time.time()
         self.state = "START"  # START, AWAITING_INN, AWAITING_FM, OYLIK_TOZA, ADMIN_BOGLANISH
-        self.inn = None
+        self._inn = None
+        self.is_reset_fresh = False
         self.org_name = None
         self.oylik_qarz = None
         self.oylik_holat = None  # "qarzdor", "toza"
@@ -38,6 +39,16 @@ class UserSession:
         self.pending_receipt = None
         self.history_shown = False
         self.dialog_history = []  # 8 soatlik to'liq suhbat xabarlari (role, text, intent, timestamp)
+
+    @property
+    def inn(self):
+        return getattr(self, "_inn", None)
+
+    @inn.setter
+    def inn(self, val):
+        self._inn = val
+        if val:
+            self.is_reset_fresh = False
 
     def add_dialog_message(self, role: str, text: str, intent: str = None):
         """Mijoz yoki botning xabarini 8 soatlik suhbat tarixiga qo'shish"""
@@ -140,6 +151,7 @@ class UserSession:
             "offline_limit_error_active": getattr(self, "offline_limit_error_active", False),
             "pending_receipt": getattr(self, "pending_receipt", None),
             "history_shown": getattr(self, "history_shown", False),
+            "is_reset_fresh": getattr(self, "is_reset_fresh", False),
             "dialog_history": getattr(self, "dialog_history", []),
         }
 
@@ -166,6 +178,7 @@ class UserSession:
         session.offline_limit_error_active = data.get("offline_limit_error_active", False)
         session.pending_receipt = data.get("pending_receipt")
         session.history_shown = data.get("history_shown", False)
+        session.is_reset_fresh = data.get("is_reset_fresh", False)
         session.dialog_history = data.get("dialog_history", [])
         return session
 
