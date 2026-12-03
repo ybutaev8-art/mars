@@ -101,9 +101,18 @@ MUMKIN BO'LGAN NIYATLAR (INTENTS):
     - "GUIDE_ADD_PRODUCT" / "GUIDE_CHANGE_PRICE" / "GUIDE_CANCEL_CHECK" / "GUIDE_DATA_LOAD" / "GUIDE_SCANNER_2D" / "GUIDE_DISABLE_MARKING".
     - "UNKNOWN": Kassa apparatlari, chek, soliq, to'lov yoki xizmatlarimizga umuman aloqasi bo'lmagan mavzular (masalan: ob-havo, sport, siyosat, she'r) -> `"ai_reply": null`.
 
+21. "POS_PRINTER_ISSUE": Kassa apparatidan qog'oz/chek chiqmayapti, lenta oq chiqyapti, qog'oz tiqilib qoldi.
+22. "POS_NETWORK_ISSUE": Internetga ulanmayapti, SIM-karta/Wi-Fi ishlamayapti, antenna yo'q, tarmoq xatosi.
+23. "POS_APP_UPDATE_ISSUE": Kassa dasturi qotib qoldi, dasturdan chiqib ketdi, login-parol esdan chiqdi, dasturni yangilash (obnovlenie) kerak.
+24. "POS_SHIFT_ISSUE": Smena ochilmayapti yoki yopilmayapti, Z-otchet / X-otchet chiqmayapti, smena 24 soatdan oshib ketdi.
+25. "POS_RETURN_ISSUE": Tovar qaytarish (vozvrat), xato urilgan chekni bekor qilish yoki qaytarish.
+26. "POS_PHYSICAL_DAMAGE": Apparatning jismoniy buzilishi — ekran singan, sensor ishlamayapti, tugma bosilmayapti, zaryadka uyasi buzilgan.
+27. "POS_REGISTRATION": Yangi kassa olish, ro'yxatdan o'tkazish, ro'yxatdan chiqarish, boshqa manzilga ko'chirish, OFD ga qayta ulash.
+28. "CONTRACT_DOCS": Shartnoma nusxasi, dalolatnoma (akt sverki), oylik xizmat narxi haqida so'rov.
+
 MUHIM KONTEKST QOIDALARI:
 1. Mijozning joriy suhbat bosqichini (`Joriy holat`) va oxirgi xabarlarni (`Suhbat tarixi`) ALBATTA hisobga oling!
-   - Agar bot hozirgina STIR/INN so'ragan (`AWAITING_INN`) bo'lsa va mijoz "chek chiqmayapti ko'rolmayapman" / "chek yo'q qayerdan olaman" desa -> `GENERAL_ANSWER` qaytaring va `ai_reply` da `my.soliq.uz`, korxona guvohnomasi yoki YTT bo'lsa pasportdagi JSHSHIR (PINFL) yuborish mumkinligini tushuntiring!
+   - Agar bot hozirgina STIR/INN so'ragan (`AWAITING_INN` yoki `AWAITING_INN_HISTORY`) bo'lsa va mijoz "chek chiqmayapti ko'rolmayapman" / "chek yo'q qayerdan olaman" / "jshshir borakan tashlaymi" desa -> `GENERAL_ANSWER` qaytaring (aslo `UNKNOWN` qaytarmang!) va `ai_reply` da JSHSHIR (PINFL) ham bo'lishini yoki `my.soliq.uz`/guvohnomadan topish mumkinligini muloyim tushuntiring!
    - Agar bot avval "zaryadga qo'ying, batareyani olib qo'ying" degan (`POS_POWER_ISSUE`) bo'lsa va mijoz "qildim baribir yonmadi" / "batareyasini oldim ishlamadi" desa -> `POS_POWER_ISSUE` qaytaring!
    - Agar mijoz avvalgi mavzuga bog'liq qisqa savol bersa ("ha o'shani", "qancha bo'ladi", "qachon ochiladi", "boshqa oy uchun ham to'lasam bo'ladimi", "kartadan tashlasam-chi") -> oldingi Bot/Mijoz xabarlaridan kelib chiqib to'g'ri intentga yo'naltiring!
    - Agar mijoz rus tilida ("не включается", "время неправильное", "сколько стоит в месяц", "куда отправить квитанцию", "чек не выходит"), shevada yoki imlo xatolar bilan yozsa ham ma'nosini tushunib mos intent qaytaring; `GENERAL_ANSWER` yoki `GREETING` bo'lsa `ai_reply` ga mijoz tiliga (o'zbek yoki rus) mos qisqa, aniq, samimiy javob yozing!
@@ -1063,6 +1072,7 @@ class AIService:
                     "START": "Yangi suhbat boshlandi",
                     "NORMAL": "Oddiy suhbat holati",
                     "AWAITING_INN": "Bot hozir mijozdan STIR (INN) yoki JSHSHIR raqamini kutmoqda",
+                    "AWAITING_INN_HISTORY": "Bot hozir mijozdan to'lovlar tarixini chiqarish uchun STIR (INN) yoki JSHSHIR raqamini kutmoqda",
                     "AWAITING_FM": "Bot hozir mijozdan chekdagi FM raqamini kutmoqda",
                     "AWAITING_ERROR_PHOTO": "Bot hozir mijozdan apparat ekranidagi xatolik rasmini kutmoqda",
                     "AWAITING_RECEIPT": "Bot hozir mijozdan to'lov kvitansiyasini (chek/PDF) kutmoqda",

@@ -1,83 +1,13 @@
 {
   "sessions": {
-    "99990001": {
-      "user_id": "99990001",
-      "chat_id": 99990001,
-      "first_name": "Tester",
-      "username": "testuser",
-      "created_at": 1796110134.202376,
-      "last_activity": 1796110136.4059021,
-      "state": "NORMAL",
-      "inn": null,
-      "org_name": null,
-      "oylik_qarz": null,
-      "oylik_holat": null,
-      "fm_number": null,
-      "fm_holat": null,
-      "last_intent": null,
-      "last_topic": "pay_monthly",
-      "unclear_count": 0,
-      "last_photo_file_id": null,
-      "last_photo_caption": null,
-      "last_msg_id": null,
-      "ikpu_video_sent": false,
-      "ikpu_error_active": false,
-      "offline_limit_error_active": false,
-      "pending_receipt": null,
-      "history_shown": false,
-      "is_reset_fresh": false,
-      "dialog_history": [
-        {
-          "role": "user",
-          "text": "oylik to'lovni qanday to'layman? va yana kassa apparatimiz soati orqada qolib ketgan",
-          "intent": null,
-          "timestamp": 1796110136.4079013
-        }
-      ]
-    },
-    "7447428280": {
-      "user_id": "7447428280",
-      "chat_id": 7447428280,
-      "first_name": "Фармон",
-      "username": "",
-      "created_at": 1796118435.9665308,
-      "last_activity": 1796119172.333993,
-      "state": "NORMAL",
-      "inn": "306865106",
-      "org_name": "`ASILBEK ABBOS ASL SAVDO` MCHJ",
-      "oylik_qarz": 0,
-      "oylik_holat": "toza",
-      "fm_number": null,
-      "fm_holat": null,
-      "last_intent": null,
-      "last_topic": null,
-      "unclear_count": 0,
-      "last_photo_file_id": null,
-      "last_photo_caption": null,
-      "last_msg_id": null,
-      "ikpu_video_sent": false,
-      "ikpu_error_active": false,
-      "offline_limit_error_active": false,
-      "pending_receipt": null,
-      "history_shown": false,
-      "is_reset_fresh": false,
-      "dialog_history": [
-        {
-          "role": "bot",
-          "text": "🏢 *Tashkilot:* `ASILBEK ABBOS ASL SAVDO` MCHJ\n📑 *STIR / INN:* `306865106`\n📌 *Faol kassa apparatlari soni:* *1 ta*\n\n📋 *Apparatlar modeli va holati:*\n  1-aparat: 📟 *SmartOne model kassa apparati*\n\n✅ *Sizda oylik abonent to'lovidan qarzdorlik mavjud emas, aparatingiz oylik abonent tomonlama faol holatd",
-          "intent": null,
-          "timestamp": 1796119172.715411
-        }
-      ]
-    },
     "1966874161": {
       "user_id": "1966874161",
       "chat_id": 1966874161,
       "first_name": "Quvonchbek",
-      "username": "",
-      "created_at": 1796123951.299102,
-      "last_activity": 1796123951.299102,
-      "state": "START",
+      "username": "Quvonchbek_admin",
+      "created_at": 1796285449.2276773,
+      "last_activity": 1796285459.5545802,
+      "state": "ADMIN_BOGLANISH",
       "inn": null,
       "org_name": null,
       "oylik_qarz": null,
@@ -96,14 +26,86 @@
       "pending_receipt": null,
       "history_shown": false,
       "is_reset_fresh": true,
-      "dialog_history": []
+      "dialog_history": [
+        {
+          "role": "user",
+          "text": "jshshir borakanda tashlaymi",
+          "intent": null,
+          "timestamp": 1796285459.5585768
+        },
+        {
+          "role": "bot",
+          "text": "👨‍💻 Sizning savolingizga mas'ul mutaxassisimiz javob beradi, iltimos kutib turing!",
+          "intent": null,
+          "timestamp": 1796285461.9012988
+        }
+      ]
+    },
+    "8572907533": {
+      "user_id": "8572907533",
+      "chat_id": 8572907533,
+      "first_name": "zx3w24",
+      "username": "zx3w24",
+      "created_at": 1796286022.0850852,
+      "last_activity": 1796286033.4424598,
+      "state": "AWAITING_INN",
+      "inn": null,
+      "org_name": null,
+      "oylik_qarz": null,
+      "oylik_holat": null,
+      "fm_number": null,
+      "fm_holat": null,
+      "last_intent": null,
+      "last_topic": null,
+      "unclear_count": 0,
+      "last_photo_file_id": null,
+      "last_photo_caption": null,
+      "last_msg_id": null,
+      "ikpu_video_sent": false,
+      "ikpu_error_active": false,
+      "offline_limit_error_active": false,
+      "pending_receipt": null,
+      "history_shown": false,
+      "is_reset_fresh": true,
+      "dialog_history": [
+        {
+          "role": "user",
+          "text": "qarzim qancha ekan",
+          "intent": null,
+          "timestamp": 1796286024.7624495
+        },
+        {
+          "role": "bot",
+          "text": "Qaysi qarzni nazarda tutyapsiz: **oylik abonent to'lovi**mi yoki **yillik fiskal modul to'lovi**mi?",
+          "intent": null,
+          "timestamp": 1796286025.4226563
+        },
+        {
+          "role": "user",
+          "text": "oylik",
+          "intent": null,
+          "timestamp": 1796286029.0852015
+        },
+        {
+          "role": "bot",
+          "text": "Oylik abonent to'lovini tekshirishim uchun tashkilotingizning **INN (STIR)** yoki **JSHSHIR** raqamini yuboring.\n\nℹ️ *Ma'lumot uchun:* INN/JSHSHIR raqami apparatingiz chiqargan chekda **STIR** deb yozilgan bo'limda ko'rsatilgan.",
+          "intent": null,
+          "timestamp": 1796286029.469402
+        },
+        {
+          "role": "user",
+          "text": "jshshir borakan shuni tashlaymi",
+          "intent": null,
+          "timestamp": 1796286033.4484544
+        },
+        {
+          "role": "bot",
+          "text": "Ha, albatta! INN yoki JSHSHIR (PINFL) raqamingizni yuboring, shu bo'yicha ham tekshirib beraman.",
+          "intent": "WAITING_PROMISE",
+          "timestamp": 1796286033.4514546
+        }
+      ]
     }
   },
-  "chat_info": {
-    "7447428280": {
-      "inn": "306865106",
-      "org_name": "`ASILBEK ABBOS ASL SAVDO` MCHJ",
-      "timestamp": 1796119172.3349934
-    }
-  }
+  "chat_info": {}
 }

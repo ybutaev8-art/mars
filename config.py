@@ -76,6 +76,7 @@ VIDEO_RECEIPT_URL = "https://t.me/POS_Terminal_UzSmart_Bank/151"
 VIDEO_YILLIK_URL = "https://t.me/POS_Terminal_UzSmart_Bank/145"
 VIDEO_CLOCK_URL = "https://t.me/POS_Terminal_UzSmart_Bank/141"
 VIDEO_IKPU_URL = "https://t.me/POS_Terminal_UzSmart_Bank/138"
+VIDEO_APP_UPDATE_URL = "https://t.me/POS_Terminal_UzSmart_Bank/142"
 
 # Sun'iy intellekt (Google Gemini AI) integratsiyasi
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
