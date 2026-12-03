@@ -1,46 +1,5 @@
 {
   "sessions": {
-    "1966874161": {
-      "user_id": "1966874161",
-      "chat_id": 1966874161,
-      "first_name": "Quvonchbek",
-      "username": "Quvonchbek_admin",
-      "created_at": 1796285449.2276773,
-      "last_activity": 1796285459.5545802,
-      "state": "ADMIN_BOGLANISH",
-      "inn": null,
-      "org_name": null,
-      "oylik_qarz": null,
-      "oylik_holat": null,
-      "fm_number": null,
-      "fm_holat": null,
-      "last_intent": null,
-      "last_topic": null,
-      "unclear_count": 0,
-      "last_photo_file_id": null,
-      "last_photo_caption": null,
-      "last_msg_id": null,
-      "ikpu_video_sent": false,
-      "ikpu_error_active": false,
-      "offline_limit_error_active": false,
-      "pending_receipt": null,
-      "history_shown": false,
-      "is_reset_fresh": true,
-      "dialog_history": [
-        {
-          "role": "user",
-          "text": "jshshir borakanda tashlaymi",
-          "intent": null,
-          "timestamp": 1796285459.5585768
-        },
-        {
-          "role": "bot",
-          "text": "👨‍💻 Sizning savolingizga mas'ul mutaxassisimiz javob beradi, iltimos kutib turing!",
-          "intent": null,
-          "timestamp": 1796285461.9012988
-        }
-      ]
-    },
     "8572907533": {
       "user_id": "8572907533",
       "chat_id": 8572907533,
@@ -103,6 +62,59 @@
           "text": "Ha, albatta! INN yoki JSHSHIR (PINFL) raqamingizni yuboring, shu bo'yicha ham tekshirib beraman.",
           "intent": "WAITING_PROMISE",
           "timestamp": 1796286033.4514546
+        }
+      ]
+    },
+    "1966874161": {
+      "user_id": "1966874161",
+      "chat_id": 1966874161,
+      "first_name": "Quvonchbek",
+      "username": "Quvonchbek_admin",
+      "created_at": 1796292068.0504658,
+      "last_activity": 1796292081.5243747,
+      "state": "AWAITING_FM",
+      "inn": null,
+      "org_name": null,
+      "oylik_qarz": null,
+      "oylik_holat": null,
+      "fm_number": null,
+      "fm_holat": null,
+      "last_intent": null,
+      "last_topic": null,
+      "unclear_count": 0,
+      "last_photo_file_id": null,
+      "last_photo_caption": null,
+      "last_msg_id": null,
+      "ikpu_video_sent": false,
+      "ikpu_error_active": false,
+      "offline_limit_error_active": false,
+      "pending_receipt": null,
+      "history_shown": false,
+      "is_reset_fresh": true,
+      "dialog_history": [
+        {
+          "role": "user",
+          "text": "qarzim qancha ekan tekshirib berasilami",
+          "intent": null,
+          "timestamp": 1796292073.6075132
+        },
+        {
+          "role": "bot",
+          "text": "Qaysi qarzni nazarda tutyapsiz: **oylik abonent to'lovi**mi yoki **yillik fiskal modul to'lovi**mi?",
+          "intent": null,
+          "timestamp": 1796292075.2589245
+        },
+        {
+          "role": "user",
+          "text": "yillik tulovni",
+          "intent": null,
+          "timestamp": 1796292081.5273726
+        },
+        {
+          "role": "bot",
+          "text": "Yillik fiskal modul to'lovini tekshirishim uchun apparatingizning **Fiskal modul (FM)** raqamini yuboring.\n\nℹ️ *Ma'lumot uchun:* FM raqami apparatingiz chiqargan har qanday chekning eng pastki qismida **FM raqami** deb yozilgan bo'limda ko'rsatilgan bo'ladi (boshida ikkita harf va davomida 10 ta raq",
+          "intent": null,
+          "timestamp": 1796292082.8902447
         }
       ]
     }

@@ -3580,7 +3580,7 @@ class MarsBotEngine(MediaHandlersMixin, TechHandlersMixin, AIHandlersMixin, Exce
                 session_mgr.save_sessions()
                 resp = (
                     "Yillik fiskal modul to'lovini tekshirishim uchun apparatingizning **Fiskal modul (FM)** raqamini yuboring.\n\n"
-                    "ℹ️ *Ma'lumot uchun:* FM raqami apparatingiz chiqargan har qanday chekning eng pastki qismida **FM raqami** deb yozilgan bo'limda ko'rsatilgan (masalan: `UZ...`, `VG...`)."
+                    "ℹ️ *Ma'lumot uchun:* FM raqami apparatingiz chiqargan har qanday chekning eng pastki qismida **FM raqami** deb yozilgan bo'limda ko'rsatilgan bo'ladi (boshida ikkita harf va davomida 10 ta raqam)."
                 )
                 self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
                 return
@@ -3607,7 +3607,7 @@ class MarsBotEngine(MediaHandlersMixin, TechHandlersMixin, AIHandlersMixin, Exce
             if any(k in norm_text for k in ["inn", "stir", "jshshir", "jshshr", "pinfl"]) and not re.search(r"[A-Za-z]{2}\d{8,12}", text or ""):
                 resp = (
                     "Yo'q, yillik fiskal modulni tekshirishim uchun aynan **Fiskal modul (FM)** raqami kerak bo'ladi.\n\n"
-                    "ℹ️ *Ma'lumot uchun:* FM raqami apparatingiz chiqargan har qanday chekning eng pastki qismida **FM raqami** deb yozilgan bo'limda ko'rsatilgan (masalan: `UZ...`, `VG...`)."
+                    "ℹ️ *Ma'lumot uchun:* FM raqami apparatingiz chiqargan har qanday chekning eng pastki qismida **FM raqami** deb yozilgan bo'limda ko'rsatilgan bo'ladi (boshida ikkita harf va davomida 10 ta raqam)."
                 )
                 self.bot.send_message(chat_id, resp, reply_to_message_id=reply_to_id)
                 return
