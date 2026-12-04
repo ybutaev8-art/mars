@@ -1,4 +1,79 @@
 {
-  "by_msg_id": {},
+  "by_msg_id": {
+    "3334": {
+      "chat_id": 8572907533,
+      "message_id": 3338,
+      "user_id": "8572907533",
+      "first_name": "zx3w24",
+      "username": "zx3w24",
+      "inn": "Aniqlanmagan",
+      "org_name": "Aniqlanmagan",
+      "fm": "Aniqlanmagan",
+      "last_photo_file_id": null,
+      "base_card": "⚠️ *ISTISNO: MAXSUS / NOANIQ MUROJAAT!*\n❓ *Mijoz savoli:* kassa ekrani sinib qoldi\n\n🏢 Tashkilot: Aniqlanmagan\n📑 INN / JSHSHIR: `Aniqlanmagan`\n💳 Oylik to'lov: Aniqlanmagan\n📟 Yillik to'lov: Aniqlanmagan\n🆔 `8572907533`",
+      "history": [
+        {
+          "sender": "client",
+          "num": 1,
+          "text": "kassa dasturini yangilash kerak",
+          "time": 1796296306.0750136,
+          "media_type": null
+        }
+      ],
+      "client_count": 1,
+      "tech_count": 0,
+      "admin_messages": [
+        {
+          "chat_id": 360332364,
+          "message_id": 3334,
+          "is_photo": false
+        },
+        {
+          "chat_id": 6436610869,
+          "message_id": 3335,
+          "is_photo": false
+        }
+      ],
+      "last_updated": 1796296306.0750136,
+      "telegraph_path": "Aniqlanmagan-STIR-Aniqlanmagan-12-03-12",
+      "telegraph_url": "https://telegra.ph/Aniqlanmagan-STIR-Aniqlanmagan-12-03-12",
+      "channel_message_id": 75,
+      "is_photo": false,
+      "tech_msg_id": 3334
+    },
+    "3335": {
+      "chat_id": 8572907533,
+      "message_id": 3329,
+      "user_id": "8572907533",
+      "first_name": "zx3w24",
+      "username": "zx3w24",
+      "inn": "Aniqlanmagan",
+      "org_name": "Aniqlanmagan",
+      "fm": "Aniqlanmagan",
+      "last_photo_file_id": null,
+      "base_card": "⚠️ *ISTISNO: MAXSUS / NOANIQ MUROJAAT!*\n❓ *Mijoz savoli:* kassa ekrani sinib qoldi\n\n🏢 Tashkilot: Aniqlanmagan\n📑 INN / JSHSHIR: `Aniqlanmagan`\n💳 Oylik to'lov: Aniqlanmagan\n📟 Yillik to'lov: Aniqlanmagan\n🆔 `8572907533`",
+      "history": [],
+      "client_count": 0,
+      "tech_count": 0,
+      "admin_messages": [
+        {
+          "chat_id": 360332364,
+          "message_id": 3334,
+          "is_photo": false
+        },
+        {
+          "chat_id": 6436610869,
+          "message_id": 3335,
+          "is_photo": false
+        }
+      ],
+      "last_updated": 1796295853.1806347,
+      "telegraph_path": "Aniqlanmagan-STIR-Aniqlanmagan-12-03-12",
+      "telegraph_url": "https://telegra.ph/Aniqlanmagan-STIR-Aniqlanmagan-12-03-12",
+      "channel_message_id": 75,
+      "is_photo": false,
+      "tech_msg_id": 3334
+    }
+  },
   "by_user_id": {}
 }

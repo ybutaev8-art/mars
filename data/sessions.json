@@ -1,86 +1,21 @@
 {
   "sessions": {
-    "8572907533": {
-      "user_id": "8572907533",
-      "chat_id": 8572907533,
-      "first_name": "zx3w24",
-      "username": "zx3w24",
-      "created_at": 1796286022.0850852,
-      "last_activity": 1796286033.4424598,
-      "state": "AWAITING_INN",
-      "inn": null,
-      "org_name": null,
-      "oylik_qarz": null,
-      "oylik_holat": null,
-      "fm_number": null,
-      "fm_holat": null,
-      "last_intent": null,
-      "last_topic": null,
-      "unclear_count": 0,
-      "last_photo_file_id": null,
-      "last_photo_caption": null,
-      "last_msg_id": null,
-      "ikpu_video_sent": false,
-      "ikpu_error_active": false,
-      "offline_limit_error_active": false,
-      "pending_receipt": null,
-      "history_shown": false,
-      "is_reset_fresh": true,
-      "dialog_history": [
-        {
-          "role": "user",
-          "text": "qarzim qancha ekan",
-          "intent": null,
-          "timestamp": 1796286024.7624495
-        },
-        {
-          "role": "bot",
-          "text": "Qaysi qarzni nazarda tutyapsiz: **oylik abonent to'lovi**mi yoki **yillik fiskal modul to'lovi**mi?",
-          "intent": null,
-          "timestamp": 1796286025.4226563
-        },
-        {
-          "role": "user",
-          "text": "oylik",
-          "intent": null,
-          "timestamp": 1796286029.0852015
-        },
-        {
-          "role": "bot",
-          "text": "Oylik abonent to'lovini tekshirishim uchun tashkilotingizning **INN (STIR)** yoki **JSHSHIR** raqamini yuboring.\n\nℹ️ *Ma'lumot uchun:* INN/JSHSHIR raqami apparatingiz chiqargan chekda **STIR** deb yozilgan bo'limda ko'rsatilgan.",
-          "intent": null,
-          "timestamp": 1796286029.469402
-        },
-        {
-          "role": "user",
-          "text": "jshshir borakan shuni tashlaymi",
-          "intent": null,
-          "timestamp": 1796286033.4484544
-        },
-        {
-          "role": "bot",
-          "text": "Ha, albatta! INN yoki JSHSHIR (PINFL) raqamingizni yuboring, shu bo'yicha ham tekshirib beraman.",
-          "intent": "WAITING_PROMISE",
-          "timestamp": 1796286033.4514546
-        }
-      ]
-    },
     "1966874161": {
       "user_id": "1966874161",
       "chat_id": 1966874161,
       "first_name": "Quvonchbek",
       "username": "Quvonchbek_admin",
-      "created_at": 1796292068.0504658,
-      "last_activity": 1796292081.5243747,
-      "state": "AWAITING_FM",
-      "inn": null,
-      "org_name": null,
-      "oylik_qarz": null,
-      "oylik_holat": null,
+      "created_at": 1796360156.9455373,
+      "last_activity": 1796360476.7403557,
+      "state": "NORMAL",
+      "inn": "309341313",
+      "org_name": "`BEK GRAND TEHNO` MCHJ",
+      "oylik_qarz": 0,
+      "oylik_holat": "toza",
       "fm_number": null,
       "fm_holat": null,
       "last_intent": null,
-      "last_topic": null,
+      "last_topic": "payment_history",
       "unclear_count": 0,
       "last_photo_file_id": null,
       "last_photo_caption": null,
@@ -89,35 +24,53 @@
       "ikpu_error_active": false,
       "offline_limit_error_active": false,
       "pending_receipt": null,
-      "history_shown": false,
-      "is_reset_fresh": true,
+      "history_shown": true,
+      "is_reset_fresh": false,
       "dialog_history": [
         {
-          "role": "user",
-          "text": "qarzim qancha ekan tekshirib berasilami",
-          "intent": null,
-          "timestamp": 1796292073.6075132
-        },
-        {
           "role": "bot",
-          "text": "Qaysi qarzni nazarda tutyapsiz: **oylik abonent to'lovi**mi yoki **yillik fiskal modul to'lovi**mi?",
+          "text": "📊 *Excel oylik abonent hisob-kitob jadvali muvaffaqiyatli yangilandi!*\n\n📁 Fayl nomi: `2026 абонент  тулови янгиси (5).xlsx`\n👥 Bazadagi jami tashkilotlar soni: *5032 ta*",
           "intent": null,
-          "timestamp": 1796292075.2589245
+          "timestamp": 1796360181.6122432
         },
         {
           "role": "user",
-          "text": "yillik tulovni",
+          "text": "309 341 313",
           "intent": null,
-          "timestamp": 1796292081.5273726
+          "timestamp": 1796360474.639433
         },
         {
           "role": "bot",
-          "text": "Yillik fiskal modul to'lovini tekshirishim uchun apparatingizning **Fiskal modul (FM)** raqamini yuboring.\n\nℹ️ *Ma'lumot uchun:* FM raqami apparatingiz chiqargan har qanday chekning eng pastki qismida **FM raqami** deb yozilgan bo'limda ko'rsatilgan bo'ladi (boshida ikkita harf va davomida 10 ta raq",
+          "text": "1️⃣ *1-savolingiz (Oylik to'lov) bo'yicha:*\n\n🏢 *Tashkilot:* `BEK GRAND TEHNO` MCHJ\n📑 *STIR / INN:* `309341313`\n📌 *Faol kassa apparatlari soni:* *2 ta*\n\n📋 *Apparatlar modeli va holati:*\n  1-aparat: 📟 *SmartOne model kassa apparati*\n  2-aparat: 📟 *SmartOne model kassa apparati*\n\n✅ *Sizda oylik abonent",
           "intent": null,
-          "timestamp": 1796292082.8902447
+          "timestamp": 1796360475.218734
+        },
+        {
+          "role": "bot",
+          "text": "2️⃣ *2-savolingiz («309 341 313...») bo'yicha:*\n\nMen faqat online nazorat kassa apparatlari (SmartOne / P3) va uning to'lovlari bo'yicha texnik xizmat ko'rsatuvchi botman.\n\nIltimos, kassa apparatingiz, to'lovlaringiz yoki chek bo'yicha murojaatingiz bo'lsa yozing yoki apparat ekranidagi xatolikni ra",
+          "intent": null,
+          "timestamp": 1796360476.6343749
+        },
+        {
+          "role": "user",
+          "text": "📊 To'lovlar tarixi va hisoboti",
+          "intent": null,
+          "timestamp": 1796360476.743353
+        },
+        {
+          "role": "bot",
+          "text": "📊 *`BEK GRAND TEHNO` MCHJ bo'yicha to'lovlar hisoboti:*\n📑 STIR / INN: `309341313`\n📌 Kassa apparatlari soni: *2 ta*\n📅 *Apparatlar ro'yxatga olingan sanalari:*\n  • 1-aparat: *26.04.2023*\n  • 2-aparat: *17.03.2023*\n\n🗓 *Oylik to'lovlar holati:*\n  • *Yanvar:* ✅ *1 300 000 so'm* to'langan\n  • *Fevral:* ✅ ",
+          "intent": null,
+          "timestamp": 1796360477.6588275
         }
       ]
     }
   },
-  "chat_info": {}
+  "chat_info": {
+    "1966874161": {
+      "inn": "309341313",
+      "org_name": "`BEK GRAND TEHNO` MCHJ",
+      "timestamp": 1796360476.7473516
+    }
+  }
 }

@@ -298,6 +298,8 @@ class MarsBotEngine(MediaHandlersMixin, TechHandlersMixin, AIHandlersMixin, Exce
         return res_text
 
     def is_bot_intro_query(self, norm_text):
+        if self.is_technician_request(norm_text):
+            return False
         """Bot kimligi, vazifasi yoki imkoniyatlari haqidagi so'rovlar"""
         phrases = [
             "sen kimsan", "siz kimsiz", "kimsan", "kimsiz",
@@ -1257,6 +1259,8 @@ class MarsBotEngine(MediaHandlersMixin, TechHandlersMixin, AIHandlersMixin, Exce
         return False
 
     def is_pos_problem(self, norm_text):
+        if any(k in norm_text for k in ["qogoz", "qog'oz", "lenta", "internet", "sim", "wifi", "wi-fi", "antenna", "tarmoq", "sinib", "singan", "ekran", "sensor", "tugma"]):
+            return False
         """Aparat ishlamayapti, nosozlik, faollashtirish yoki aparatni tekshirib berish murojaati"""
         if self.is_waiting_promise(norm_text):
             return False
@@ -1655,10 +1659,22 @@ class MarsBotEngine(MediaHandlersMixin, TechHandlersMixin, AIHandlersMixin, Exce
         return {"type": None, "value": None}
 
     def extract_inn(self, text):
-        """Matndan 9 xonali (INN) yoki 14 xonali (JSHSHIR) raqamni topish (havolalarni inkor qiladi)"""
+        """Matndan 9 xonali (INN) yoki 14 xonali (JSHSHIR) raqamni topish (bo'sh joy va so'zlar orasidan ham)"""
         c = self.classify_identifier(text)
         if c["type"] in ["INN", "JSHSHIR"]:
             return c["value"]
+        if text:
+            # Bo'sh joylar bilan ajratilgan yoki so'zga yopishgan 14 yoki 9 xonali raqamni ajratish
+            m14 = re.search(r"(?<!\d)(?:\d\s*){14}(?!\d)", text)
+            if m14:
+                digits = re.sub(r"\D", "", m14.group(0))
+                if len(digits) == 14:
+                    return digits
+            m9 = re.search(r"(?<!\d)(?:\d\s*){9}(?!\d)", text)
+            if m9:
+                digits = re.sub(r"\D", "", m9.group(0))
+                if len(digits) == 9:
+                    return digits
         return None
 
     @staticmethod
@@ -1681,6 +1697,13 @@ class MarsBotEngine(MediaHandlersMixin, TechHandlersMixin, AIHandlersMixin, Exce
         c = self.classify_identifier(text)
         if c["type"] == "FM":
             return c["value"]
+        # Gap orasida yoki bo'sh joy bilan yozilgan FM: masalan 'Fm1231231231', 'fn 1231231231', 'kl 1231231230'
+        m_fm = re.search(r"([A-Za-z]{2})\s*((?:\d\s*){9,12})", text)
+        if m_fm:
+            prefix = m_fm.group(1).upper()
+            digits = re.sub(r"\D", "", m_fm.group(2))
+            if 10 <= len(digits) <= 12 or (is_awaiting_fm and len(digits) >= 9):
+                return prefix + digits
 
         # Agar bot mijozdan aynan FM raqamini so'ragan bo'lsa (AWAITING_FM):
         if is_awaiting_fm:
@@ -3021,6 +3044,21 @@ class MarsBotEngine(MediaHandlersMixin, TechHandlersMixin, AIHandlersMixin, Exce
                 is_downloaded = self.bot.download_file(file_id, temp_img_path)
 
                 if is_downloaded:
+                    if session and getattr(session, "state", "NORMAL") == "AWAITING_NETWORK_PHOTO":
+                        session.state = "NORMAL"
+                        session_mgr.save_sessions()
+                        caption_txt = message.get("caption") or "Internet/tarmoq muammosi (ekran rasmi ilova qilindi)"
+                        self.notify_technician(
+                            chat_id, message_id, session, first_name, username, user_id,
+                            caption_txt, is_ikpu=False
+                        )
+                        try:
+                            if os.path.exists(temp_img_path):
+                                os.remove(temp_img_path)
+                        except Exception:
+                            pass
+                        return
+
                     # Rasm qaysi toifaga tegishli ekanligini (KVITANSIYA, KASSA_APARAT yoki BOSHQA) aniqlaymiz
                     from image_analyzer import classify_image_type
                     img_classification = classify_image_type(temp_img_path)

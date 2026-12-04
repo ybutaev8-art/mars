@@ -33,7 +33,7 @@ class ExcelHandlersMixin:
                     if session and getattr(session, "history_shown", False):
                         resp = (
                             "Agar biror oydagi qilgan to'lovingiz to'lov tarixida ko'rinmagan bo'lsa, "
-                            "aynan o'sha oyda to'lagan to'lovingizning to'lov kvitansiyasini (chek rasmi yoki PDF shaklida) bizga yuboring. "
+                            "aynan o'sha oyda to'lagan to'lovingizning to'lov kvitansiyasini (rasm yoki PDF shaklida) bizga yuboring. "
                             "Mutaxassislarimiz to'lovingizni tekshirib, darhol hisobga kiritib berishadi."
                         )
                     else:
@@ -41,7 +41,7 @@ class ExcelHandlersMixin:
                         resp = (
                             f"{table_txt}\n\n"
                             f"Agar biror oydagi qilgan to'lovingiz to'lov tarixida ko'rinmagan bo'lsa, "
-                            f"aynan o'sha oyda to'lagan to'lovingizning to'lov kvitansiyasini (chek rasmi yoki PDF shaklida) bizga yuboring. Mutaxassislarimiz to'lovingizni tekshirib, darhol hisobga kiritib berishadi."
+                            f"aynan o'sha oyda to'lagan to'lovingizning to'lov kvitansiyasini (rasm yoki PDF shaklida) bizga yuboring. Mutaxassislarimiz to'lovingizni tekshirib, darhol hisobga kiritib berishadi."
                         )
                     if session:
                         session.state = "AWAITING_RECEIPT"

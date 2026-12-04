@@ -252,7 +252,7 @@ class AIHandlersMixin:
             return True
 
         # 4.2.3. POS_APP_UPDATE_ISSUE: Dastur qotishi / login-parol / yangilash
-        elif intent == "POS_APP_UPDATE_ISSUE":
+        elif intent in ("POS_APP_UPDATE_ISSUE", "GUIDE_UPDATE_APP"):
             if session:
                 session.state = "NORMAL"
                 session_mgr.save_sessions()
@@ -267,14 +267,13 @@ class AIHandlersMixin:
                 post_id=142,
                 title="Kassa dasturini yangilash",
                 description=caption,
-                url=config.VIDEO_APP_UPDATE_URL,
                 intent="POS_APP_UPDATE_ISSUE",
                 session=session,
             )
             return True
 
         # 4.2.4. POS_SHIFT_ISSUE: Smena ochilmayapti / yopilmayapti / Z-otchet
-        elif intent == "POS_SHIFT_ISSUE":
+        elif intent in ("POS_SHIFT_ISSUE", "Z_REPORT"):
             if session:
                 session.state = "AWAITING_SHIFT_PHOTO"
                 session_mgr.save_sessions()
@@ -286,7 +285,7 @@ class AIHandlersMixin:
             return True
 
         # 4.2.5. POS_RETURN_ISSUE: Tovar qaytarish (Vozvrat) / xato chek
-        elif intent == "POS_RETURN_ISSUE":
+        elif intent in ("POS_RETURN_ISSUE", "GUIDE_CANCEL_CHECK"):
             if session:
                 session.state = "NORMAL"
                 session_mgr.save_sessions()

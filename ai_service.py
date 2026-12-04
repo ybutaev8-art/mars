@@ -111,6 +111,7 @@ MUMKIN BO'LGAN NIYATLAR (INTENTS):
 28. "CONTRACT_DOCS": Shartnoma nusxasi, dalolatnoma (akt sverki), oylik xizmat narxi haqida so'rov.
 
 MUHIM KONTEKST QOIDALARI:
+0. Agar mijoz qog'oz/chek chiqmasligi haqida aytsa -> ALBATTA `POS_PRINTER_ISSUE`; internet/SIM/Wi-Fi/antenna haqida aytsa -> ALBATTA `POS_NETWORK_ISSUE`; ekran sinishi/sensor/tugma/zaryadka uyasi buzilishi haqida aytsa -> ALBATTA `POS_PHYSICAL_DAMAGE` qaytaring (bular uchun ASLO `POS_BROKEN` yoki `UNKNOWN` qaytarmang!).
 1. Mijozning joriy suhbat bosqichini (`Joriy holat`) va oxirgi xabarlarni (`Suhbat tarixi`) ALBATTA hisobga oling!
    - Agar bot hozirgina STIR/INN so'ragan (`AWAITING_INN` yoki `AWAITING_INN_HISTORY`) bo'lsa va mijoz "chek chiqmayapti ko'rolmayapman" / "chek yo'q qayerdan olaman" / "jshshir borakan tashlaymi" desa -> `GENERAL_ANSWER` qaytaring (aslo `UNKNOWN` qaytarmang!) va `ai_reply` da JSHSHIR (PINFL) ham bo'lishini yoki `my.soliq.uz`/guvohnomadan topish mumkinligini muloyim tushuntiring!
    - Agar bot avval "zaryadga qo'ying, batareyani olib qo'ying" degan (`POS_POWER_ISSUE`) bo'lsa va mijoz "qildim baribir yonmadi" / "batareyasini oldim ishlamadi" desa -> `POS_POWER_ISSUE` qaytaring!
